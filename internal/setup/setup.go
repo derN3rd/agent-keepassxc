@@ -1,0 +1,251 @@
+// Package setup implements "akpxc setup": the daemon service, KeePassXC
+// connections, diagnostics, and sandbox hints. The human user runs it, never
+// the agent.
+package setup
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/derN3rd/agent-keepassxc/internal/config"
+	"github.com/derN3rd/agent-keepassxc/internal/daemon"
+	"github.com/derN3rd/agent-keepassxc/internal/kpxc"
+	"github.com/derN3rd/agent-keepassxc/internal/transport"
+)
+
+const (
+	label     = "io.github.agentkeepassxc.daemon"
+	usageText = "usage: akpxc setup [check | service install|uninstall|status | db add|list|remove <name> | sandbox [claude|codex]]"
+)
+
+// Deps are the outside world; tests replace them.
+type Deps struct {
+	Dial       func(ctx context.Context) (net.Conn, error)
+	Store      config.AssocStore
+	Launchctl  func(args ...string) ([]byte, error)
+	Exe        func() (string, error)
+	Home       string
+	SocketPath func() (string, error)
+	LoadAdmin  func() (config.Admin, []string)
+}
+
+// DefaultDeps wires the real system.
+func DefaultDeps() Deps {
+	home, _ := userHome() // an empty home makes service install fail with a clear error
+	return Deps{
+		Dial:  transport.DialKeePassXC,
+		Store: config.KeyringStore(),
+		Launchctl: func(args ...string) ([]byte, error) {
+			return exec(append([]string{"/bin/launchctl"}, args...))
+		},
+		Exe: func() (string, error) {
+			p, err := os.Executable()
+			if err != nil {
+				return "", err
+			}
+			return filepath.EvalSymlinks(p)
+		},
+		Home:       home,
+		SocketPath: daemon.SocketPath,
+		LoadAdmin:  func() (config.Admin, []string) { return config.LoadAdmin(config.AdminPath) },
+	}
+}
+
+func fail(stderr io.Writer, code int, format string, a ...any) int {
+	fmt.Fprintf(stderr, "akpxc: "+format+"\n", a...)
+	return code
+}
+
+// Run executes "akpxc setup args..." and returns the exit code.
+func Run(args []string, stdout, stderr io.Writer, d Deps) int {
+	if len(args) == 0 {
+		return runAll(stdout, stderr, d)
+	}
+	rest := args[1:]
+	switch args[0] {
+	case "check":
+		if len(rest) == 0 {
+			return check(stdout, d)
+		}
+	case "service":
+		if len(rest) == 1 {
+			return service(rest[0], stdout, stderr, d)
+		}
+	case "db":
+		switch {
+		case len(rest) == 1 && rest[0] == "add":
+			return dbAdd(stdout, stderr, d)
+		case len(rest) == 1 && rest[0] == "list":
+			return dbList(stdout, stderr, d)
+		case len(rest) == 2 && rest[0] == "remove":
+			return dbRemove(rest[1], stdout, stderr, d)
+		}
+	case "sandbox":
+		if len(rest) <= 1 {
+			return sandbox(rest, stdout, stderr, d)
+		}
+	}
+	return fail(stderr, 2, "%s", usageText)
+}
+
+// runAll is plain "akpxc setup". Every step is idempotent. db add runs before
+// check so the final check reflects the new connection.
+func runAll(stdout, stderr io.Writer, d Deps) int {
+	code := 0
+	for _, step := range []func() int{
+		func() int { return service("install", stdout, stderr, d) },
+		func() int { return dbAdd(stdout, stderr, d) },
+		func() int { return check(stdout, d) },
+		func() int { return sandbox(nil, stdout, stderr, d) },
+	} {
+		if c := step(); c != 0 {
+			code = 1
+		}
+	}
+	return code
+}
+
+func connect(ctx context.Context, d Deps) (*kpxc.Conn, error) {
+	nc, err := d.Dial(ctx)
+	if err != nil {
+		return nil, err
+	}
+	c, err := kpxc.NewConn(nc)
+	if err != nil {
+		nc.Close()
+		return nil, err
+	}
+	if err := c.ChangePublicKeys(ctx); err != nil {
+		c.Close()
+		return nil, err
+	}
+	return c, nil
+}
+
+// active returns the stored association KeePassXC accepts for its active database.
+func active(ctx context.Context, c *kpxc.Conn, assocs []kpxc.Association) (kpxc.Association, error) {
+	err := kpxc.ErrNotAssociated
+	for _, a := range assocs {
+		if err = c.TestAssociate(ctx, a); err == nil {
+			return a, nil
+		}
+		if !errors.Is(err, kpxc.ErrNotAssociated) {
+			return kpxc.Association{}, err
+		}
+	}
+	return kpxc.Association{}, err
+}
+
+func short(h string) string {
+	if len(h) > 12 {
+		return h[:12]
+	}
+	return h
+}
+
+func reachErr(stderr io.Writer, err error) int {
+	if errors.Is(err, kpxc.ErrNotRunning) {
+		return fail(stderr, 4, "KeePassXC is not reachable; start KeePassXC and enable Settings → Browser Integration → Enable browser integration")
+	}
+	if errors.Is(err, kpxc.ErrLocked) {
+		return fail(stderr, 4, "the KeePassXC database is locked; unlock KeePassXC and run 'akpxc setup db add' again")
+	}
+	return fail(stderr, 1, "%v", err)
+}
+
+func dbAdd(stdout, stderr io.Writer, d Deps) int {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	assocs, err := d.Store.Load()
+	if err != nil {
+		return fail(stderr, 1, "read stored connections: %v", err)
+	}
+	c, err := connect(ctx, d)
+	if err != nil {
+		return reachErr(stderr, err)
+	}
+	defer c.Close()
+	a, err := active(ctx, c, assocs)
+	switch {
+	case err == nil:
+		fmt.Fprintf(stdout, "✓ this database is already connected as %q\n", a.Name)
+		return 0
+	case errors.Is(err, kpxc.ErrNotAssociated):
+	default:
+		return reachErr(stderr, err)
+	}
+	fmt.Fprintln(stdout, "KeePassXC will ask you to name this connection; confirm the dialog in KeePassXC.")
+	na, err := c.Associate(ctx)
+	if err != nil {
+		return reachErr(stderr, err)
+	}
+	if err := d.Store.Save(append(assocs, na)); err != nil {
+		return fail(stderr, 1, "could not store the connection (too many connections for the keychain?): %v; remove one with 'akpxc setup db remove <name>'", err)
+	}
+	fmt.Fprintf(stdout, "✓ connected %q (database %s)\n", na.Name, short(na.DBHash))
+	return 0
+}
+
+func dbList(stdout, stderr io.Writer, d Deps) int {
+	assocs, err := d.Store.Load()
+	if err != nil {
+		return fail(stderr, 1, "read stored connections: %v", err)
+	}
+	if len(assocs) == 0 {
+		fmt.Fprintln(stdout, "no connections; run 'akpxc setup db add'")
+		return 0
+	}
+	for _, a := range assocs {
+		fmt.Fprintf(stdout, "%s\t%s\t%s\n", a.Name, short(a.DBHash), a.Created.Format("2006-01-02"))
+	}
+	return 0
+}
+
+func dbRemove(name string, stdout, stderr io.Writer, d Deps) int {
+	assocs, err := d.Store.Load()
+	if err != nil {
+		return fail(stderr, 1, "read stored connections: %v", err)
+	}
+	var keep []kpxc.Association
+	for _, a := range assocs {
+		if a.Name != name {
+			keep = append(keep, a)
+		}
+	}
+	if len(keep) == len(assocs) {
+		return fail(stderr, 2, "no connection named %q; run 'akpxc setup db list'", name)
+	}
+	if err := d.Store.Save(keep); err != nil {
+		return fail(stderr, 1, "store connections: %v", err)
+	}
+	fmt.Fprintf(stdout, "removed %q. Also remove it in KeePassXC: Database → Database Settings → Browser Integration → select %q → Remove.\n", name, name)
+	return 0
+}
+
+func sandbox(args []string, stdout, stderr io.Writer, d Deps) int {
+	agent := "claude"
+	if len(args) == 1 {
+		agent = strings.ToLower(args[0])
+	}
+	if agent != "claude" && agent != "codex" {
+		return fail(stderr, 2, "unknown agent %q; supported: claude, codex", agent)
+	}
+	p, err := d.SocketPath()
+	if err != nil {
+		return fail(stderr, 1, "%v", err)
+	}
+	fmt.Fprintf(stdout, "daemon socket: %s\n", p)
+	if agent == "codex" {
+		fmt.Fprintln(stdout, "Codex: the setting to allow a Unix socket is not confirmed yet; allow this path in your sandbox configuration if Codex blocks it.")
+		return 0
+	}
+	fmt.Fprintf(stdout, "Claude Code: add this to ~/.claude/settings.json\n{\"sandbox\": {\"network\": {\"allowUnixSockets\": [%q]}}}\n", p)
+	return 0
+}

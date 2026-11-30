@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 
 	"github.com/derN3rd/agent-keepassxc/docs"
@@ -26,5 +27,12 @@ func TestVersion(t *testing.T) {
 	var out, errOut bytes.Buffer
 	if code := run([]string{"version"}, &out, &errOut); code != 0 || out.String() != "akpxc dev\n" {
 		t.Fatalf("exit %d, out %q", code, out.String())
+	}
+}
+
+func TestSetupWired(t *testing.T) {
+	var out, errOut bytes.Buffer
+	if code := run([]string{"setup", "bogus"}, &out, &errOut); code != 2 || !strings.Contains(errOut.String(), "usage: akpxc setup") {
+		t.Fatalf("code %d err %q", code, errOut.String())
 	}
 }

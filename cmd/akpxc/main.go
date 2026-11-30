@@ -7,6 +7,7 @@ import (
 	"os"
 
 	"github.com/derN3rd/agent-keepassxc/docs"
+	"github.com/derN3rd/agent-keepassxc/internal/setup"
 )
 
 func main() {
@@ -41,8 +42,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "daemon":
 		return cmdDaemon(args[1:], stderr)
 	case "setup":
-		fmt.Fprintln(stderr, "akpxc: setup is not implemented yet")
-		return 1
+		return setup.Run(args[1:], stdout, stderr, setup.DefaultDeps())
 	case "--":
 		return runProgram(args[1:], stdout, stderr)
 	default:

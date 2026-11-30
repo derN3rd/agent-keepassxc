@@ -1,0 +1,137 @@
+package setup
+
+import (
+	"bytes"
+	"encoding/xml"
+	"fmt"
+	"io"
+	"os"
+	osexec "os/exec"
+	"os/user"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+func userHome() (string, error) {
+	u, err := user.Current()
+	if err != nil {
+		return "", err
+	}
+	return u.HomeDir, nil
+}
+
+func exec(args []string) ([]byte, error) {
+	return osexec.Command(args[0], args[1:]...).CombinedOutput()
+}
+
+func esc(s string) string {
+	var b bytes.Buffer
+	_ = xml.EscapeText(&b, []byte(s))
+	return b.String()
+}
+
+func plistPath(d Deps) string {
+	return filepath.Join(d.Home, "Library", "LaunchAgents", label+".plist")
+}
+
+// plist is the LaunchAgent. It logs nothing to disk and passes only HOME and
+// a fixed PATH. Interactive: LocalAuthentication prompts need a GUI session.
+func plist(exe, home string) string {
+	return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>` + label + `</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>` + esc(exe) + `</string>
+		<string>daemon</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<key>ProcessType</key>
+	<string>Interactive</string>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>HOME</key>
+		<string>` + esc(home) + `</string>
+		<key>PATH</key>
+		<string>/usr/bin:/bin:/usr/sbin:/sbin</string>
+	</dict>
+</dict>
+</plist>
+`
+}
+
+var (
+	reState = regexp.MustCompile(`(?m)^\s*state = running$`)
+	rePID   = regexp.MustCompile(`(?m)^\s*pid = (\d+)$`)
+)
+
+// serviceState parses "launchctl print"; ok is always true on macOS.
+func serviceState(d Deps) (string, bool) {
+	out, err := d.Launchctl("print", target(label))
+	if err != nil {
+		return "not installed", true
+	}
+	if m := rePID.FindSubmatch(out); m != nil && reState.Match(out) {
+		return "installed, running (pid " + string(m[1]) + ")", true
+	}
+	return "installed, not running", true
+}
+
+func target(suffix string) string {
+	return "gui/" + strconv.Itoa(os.Getuid()) + "/" + suffix
+}
+
+func service(sub string, stdout, stderr io.Writer, d Deps) int {
+	switch sub {
+	case "status":
+		st, _ := serviceState(d)
+		fmt.Fprintln(stdout, st)
+		return 0
+	case "install":
+		if !filepath.IsAbs(d.Home) {
+			return fail(stderr, 1, "no home directory for the current user")
+		}
+		exe, err := d.Exe()
+		if err != nil || !filepath.IsAbs(exe) {
+			return fail(stderr, 1, "cannot resolve the akpxc binary path: %v", err)
+		}
+		p := plistPath(d)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			return fail(stderr, 1, "%v", err)
+		}
+		tmp := p + ".tmp"
+		if err := os.WriteFile(tmp, []byte(plist(exe, d.Home)), 0o644); err != nil {
+			return fail(stderr, 1, "%v", err)
+		}
+		if err := os.Chmod(tmp, 0o644); err != nil { // WriteFile honours the umask
+			os.Remove(tmp)
+			return fail(stderr, 1, "%v", err)
+		}
+		if err := os.Rename(tmp, p); err != nil {
+			os.Remove(tmp)
+			return fail(stderr, 1, "%v", err)
+		}
+		_, _ = d.Launchctl("bootout", target(label)) // not loaded yet is fine
+		if out, err := d.Launchctl("bootstrap", "gui/"+strconv.Itoa(os.Getuid()), p); err != nil {
+			return fail(stderr, 1, "launchctl bootstrap failed: %s; run 'akpxc setup service install' again from a logged-in terminal", strings.TrimSpace(string(out)))
+		}
+		fmt.Fprintf(stdout, "✓ service installed (%s)\n", exe)
+		return 0
+	case "uninstall":
+		_, _ = d.Launchctl("bootout", target(label))
+		if err := os.Remove(plistPath(d)); err != nil && !os.IsNotExist(err) {
+			return fail(stderr, 1, "%v", err)
+		}
+		fmt.Fprintln(stdout, "✓ service removed")
+		return 0
+	}
+	return fail(stderr, 2, "%s", usageText)
+}
