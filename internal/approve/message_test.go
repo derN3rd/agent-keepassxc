@@ -187,8 +187,10 @@ func TestEntryLabel(t *testing.T) {
 		{"Opaque", "x-app:thing?token=abc#frag", "Opaque — x-app:thing"},
 		// Go's parser ends the authority at the first / ? #, which would
 		// leave password fragments in the host.
-		{"Router", "http://admin:1234#5@router", "Router — router"},
-		{"Host", "http://user:12/34@host.example", "Host — host.example"},
+		// An ambiguous authority shows no host.
+		{"Router", "http://admin:1234#5@router", "Router"},
+		{"Host", "http://user:12/34@host.example", "Host"},
+		{"Medium", "https://medium.com/@me", "Medium — medium.com"},
 		{"Note", "", "Note"},
 		{"Note", "  ", "Note"},
 	} {
@@ -198,22 +200,34 @@ func TestEntryLabel(t *testing.T) {
 	}
 }
 
-func TestSafeURLDropsCredentials(t *testing.T) {
-	for raw, secrets := range map[string][]string{
-		"http://admin:1234#5@router":      {"admin", "1234"},
-		"http://user:12/34@host.example":  {"user", "12"},
-		"https://u:p?q@h.example/x?t=tok": {"u:", "p?q", "tok"},
-		"u:secret@h.example#frag":         {"secret", "frag"},
+func TestSafeURL(t *testing.T) {
+	for _, tc := range []struct{ url, want string }{
+		{"https://github.com", "github.com"},
+		{"https://github.com:8443/x", "github.com:8443"},
+		{"github.com", "github.com"},
+		{"", ""},
+		{"mailto:a@b.c", "b.c"},
+		{"ftp://u:p@h/x", "h"},
+		{"https://medium.com/@me", "medium.com"},
+		{"https://u:p@medium.com/@me", "medium.com"},
+		{"https://www.google.com/maps/@52.5,13.4,15z", "www.google.com"},
+		// Go's parser ends the authority at the first / ? #, so these could
+		// hold a password fragment before the "@": show no host.
+		{"http://admin:1234#5@router", ""},
+		{"http://user:12/34@host.example", ""},
+		{"http://admin#5@router", ""},
+		{"https://u:p?q@h.example/x?t=tok", ""},
+		{"u:secret@h.example#frag", "h.example"},
 	} {
-		got := SafeURL(raw)
-		for _, s := range secrets {
+		got := SafeURL(tc.url)
+		if got != tc.want {
+			t.Errorf("SafeURL(%q) = %q, want %q", tc.url, got, tc.want)
+		}
+		for _, s := range []string{"admin", "1234", "user", "12", "u:p", "p@", "secret", "tok", "frag"} {
 			if strings.Contains(got, s) {
-				t.Errorf("SafeURL(%q) = %q, contains %q", raw, got, s)
+				t.Errorf("SafeURL(%q) = %q, contains %q", tc.url, got, s)
 			}
 		}
-	}
-	if got := SafeURL(""); got != "" {
-		t.Errorf("SafeURL(\"\") = %q", got)
 	}
 }
 

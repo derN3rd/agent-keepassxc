@@ -124,19 +124,30 @@ func EntryLabel(title, rawURL string) string {
 
 // SafeURL returns a URL's host (with port), or, if it has none, the URL
 // without query and fragment. Userinfo, which may hold a password, is never
-// returned: everything up to the last "@" is dropped before parsing, because
-// Go's parser ends the authority at the first "/", "?" or "#" and would leave
-// password fragments ("http://admin:1234#5@router") in the host.
-// ponytail: an "@" in a path ("https://medium.com/@me") is also treated as
-// userinfo, so such URLs show the wrong host; never a credential.
+// returned. Go's parser ends the authority at the first "/", "?" or "#", so
+// "http://admin:1234#5@router" would yield host "admin:1234". When an "@"
+// makes the authority ambiguous, SafeURL returns "" rather than a host that
+// may be wrong or part of a credential.
 func SafeURL(rawURL string) string {
 	s := strings.TrimSpace(rawURL)
-	if at := strings.LastIndex(s, "@"); at >= 0 {
-		scheme := ""
-		if i := strings.Index(s, "://"); i >= 0 && i < at {
-			scheme = s[:i+3]
+	rest := s
+	if i := strings.Index(s, "://"); i >= 0 {
+		rest = s[i+3:]
+	}
+	if strings.Contains(rest, "@") {
+		auth := rest
+		if i := strings.IndexAny(rest, "/?#"); i >= 0 {
+			auth = rest[:i]
 		}
-		s = scheme + s[at+1:]
+		if at := strings.LastIndex(auth, "@"); at >= 0 {
+			return auth[at+1:] // userinfo@host
+		}
+		// "@" only in path, query or fragment ("https://medium.com/@me").
+		// auth could still be a cut-off "user:pass" or a bare username.
+		if strings.Contains(auth, ":") || !strings.Contains(auth, ".") {
+			return ""
+		}
+		return auth
 	}
 	if u, err := url.Parse(s); err == nil && u.Host != "" {
 		return u.Host
