@@ -31,8 +31,8 @@ func (e *ProtocolError) Error() string {
 }
 
 const (
-	maxReply   = 1 << 20 // bytes in one reply
-	maxSkipped = 16      // replies for other actions skipped per request
+	maxReply   = 16 << 20 // bytes in one reply; a DoS cap, not a size estimate
+	maxSkipped = 16       // replies for other actions skipped per request
 )
 
 // Conn is an encrypted browser-protocol connection to KeePassXC.

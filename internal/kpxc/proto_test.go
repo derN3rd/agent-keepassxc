@@ -324,8 +324,11 @@ func TestSkippedRepliesCapped(t *testing.T) {
 }
 
 func TestReplySizeLimit(t *testing.T) {
-	if err := scriptedConn(t, 0, maxReply-1024).ChangePublicKeys(context.Background()); err != nil {
-		t.Fatalf("reply just under the limit: %v", err)
+	// get-database-entries of a large database (tens of thousands of entries) must fit.
+	for _, pad := range []int{8 << 20, maxReply - 1024} {
+		if err := scriptedConn(t, 0, pad).ChangePublicKeys(context.Background()); err != nil {
+			t.Fatalf("reply of %d bytes: %v", pad, err)
+		}
 	}
 	c := scriptedConn(t, 0, maxReply)
 	if err := c.ChangePublicKeys(context.Background()); err == nil || !strings.Contains(err.Error(), "too large") {

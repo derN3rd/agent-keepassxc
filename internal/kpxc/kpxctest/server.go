@@ -49,6 +49,7 @@ type Server struct {
 	conns   map[net.Conn]bool
 	reqs    []string
 	unlocks int
+	epoch   int               // bumped by ForgetAssociations
 	assocs  map[string]string // association id -> identification key (base64)
 }
 
@@ -97,6 +98,14 @@ func (s *Server) Requests() []string {
 	return append([]string(nil), s.reqs...)
 }
 
+// ForgetAssociations makes every open connection unassociated, as if
+// KeePassXC dropped its per-connection state. Stored associations stay valid.
+func (s *Server) ForgetAssociations() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.epoch++
+}
+
 // UnlockTriggers counts requests with "triggerUnlock":"true" in the outer object.
 func (s *Server) UnlockTriggers() int {
 	s.mu.Lock()
@@ -136,6 +145,7 @@ type request struct {
 type connState struct {
 	client     *[32]byte
 	associated bool
+	epoch      int // Server.epoch when associated was set
 }
 
 func (s *Server) serve(c net.Conn) {
@@ -231,6 +241,11 @@ func (s *Server) handle(st *connState, r request) map[string]any {
 	if s.Locked {
 		return errReply(r.Action, 1)
 	}
+	s.mu.Lock()
+	if st.epoch != s.epoch {
+		st.associated = false
+	}
+	s.mu.Unlock()
 	if (r.Action == "get-database-entries" || r.Action == "get-logins") && !st.associated {
 		return errReply(r.Action, 8)
 	}
@@ -266,6 +281,9 @@ func (s *Server) handle(st *connState, r request) map[string]any {
 	}
 	if r.Action == "associate" || r.Action == "test-associate" {
 		st.associated = true
+		s.mu.Lock()
+		st.epoch = s.epoch
+		s.mu.Unlock()
 	}
 	out["nonce"], out["success"], out["version"], out["hash"] = b64(rn[:]), "true", "2.8.0", DBHash
 	b, _ := json.Marshal(out)

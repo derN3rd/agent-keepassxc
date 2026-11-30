@@ -249,3 +249,33 @@ func TestRefURL(t *testing.T) {
 		}
 	}
 }
+
+// KeePassXC forgot this connection's association after it was cached:
+// the action gets error 8, akpxc tests again once and retries.
+func TestRetryAfterForgottenAssociation(t *testing.T) {
+	s := kpxctest.New(t, testEntries)
+	a := setup(t, s)
+	c := dial(t, s)
+	if _, err := c.DatabaseEntries(ctx, []Association{a}); err != nil {
+		t.Fatal(err)
+	}
+	s.ForgetAssociations()
+	before := len(s.Requests())
+	if _, err := c.Logins(ctx, githubUUID, []Association{a}); err != nil {
+		t.Fatalf("Logins after forgotten association: %v", err)
+	}
+	want := []string{"get-logins", "test-associate", "get-logins"}
+	if got := s.Requests()[before:]; !slices.Equal(got, want) {
+		t.Fatalf("requests = %v, want %v", got, want)
+	}
+}
+
+func TestParseMetasSkipsJunk(t *testing.T) {
+	got := parseMetas(map[string]any{"entries": []any{
+		"not an object", nil, map[string]any{"title": "no uuid"},
+		map[string]any{"uuid": githubUUID, "title": "GitHub", "url": "https://github.com"},
+	}})
+	if want := []EntryMeta{{UUID: githubUUID, Title: "GitHub", URL: "https://github.com"}}; !slices.Equal(got, want) {
+		t.Fatalf("parseMetas = %+v, want %+v", got, want)
+	}
+}

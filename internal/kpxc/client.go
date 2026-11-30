@@ -99,15 +99,24 @@ func (c *Conn) ensureAssociated(ctx context.Context, assocs []Association) error
 	return err
 }
 
-// request runs action after ensureAssociated. On a locked database it sends
-// one test-associate with the outer "triggerUnlock" so KeePassXC shows its
-// unlock window (the reply is still error 1), then returns ErrLocked.
+// request runs action after ensureAssociated. If KeePassXC answers error 8
+// although the association was cached, it tests again and retries once.
+// On a locked database it sends one test-associate with the outer
+// "triggerUnlock" so KeePassXC shows its unlock window (the reply is still
+// error 1), then returns ErrLocked.
 func (c *Conn) request(ctx context.Context, assocs []Association, action string, payload map[string]any) (map[string]any, error) {
-	err := c.ensureAssociated(ctx, assocs)
 	var r map[string]any
-	if err == nil {
-		r, err = c.Request(ctx, action, payload)
-		err = mapErr(err)
+	var err error
+	for {
+		cached := c.associated
+		if err = c.ensureAssociated(ctx, assocs); err == nil {
+			r, err = c.Request(ctx, action, payload)
+			err = mapErr(err)
+		}
+		if !cached || !errors.Is(err, ErrNotAssociated) {
+			break
+		}
+		c.associated = false // KeePassXC forgot this connection; the retry is not cached
 	}
 	if errors.Is(err, ErrLocked) || errors.Is(err, ErrNotAssociated) {
 		c.associated = false // test again next time
@@ -125,13 +134,19 @@ func (c *Conn) DatabaseEntries(ctx context.Context, assocs []Association) ([]Ent
 	if err != nil {
 		return nil, err
 	}
+	return parseMetas(r), nil
+}
+
+// parseMetas skips list items that are not objects or have no uuid.
+func parseMetas(r map[string]any) []EntryMeta {
 	list, _ := r["entries"].([]any)
 	metas := make([]EntryMeta, 0, len(list))
 	for _, v := range list {
-		m, _ := v.(map[string]any)
-		metas = append(metas, EntryMeta{UUID: str(m["uuid"]), Title: str(m["title"]), URL: str(m["url"])})
+		if m, _ := v.(map[string]any); str(m["uuid"]) != "" {
+			metas = append(metas, EntryMeta{UUID: str(m["uuid"]), Title: str(m["title"]), URL: str(m["url"])})
+		}
 	}
-	return metas, nil
+	return metas
 }
 
 // Logins returns the one entry that ref (a 32-hex UUID or a group path plus
