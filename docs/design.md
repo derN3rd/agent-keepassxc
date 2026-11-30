@@ -280,7 +280,7 @@ Every byte covered by any match is redacted. Overlapping matches, also chains of
 | 0 | Success |
 | 1 | General error |
 | 2 | Usage error |
-| 3 | Denied by the user (our prompt or KeePassXC) |
+| 3 | Denied by the user (our prompt or KeePassXC), or no approval prompt can be shown (D12) |
 | 4 | KeePassXC not running, locked, or not associated (run `akpxc setup`) |
 | 5 | Approval timed out (60 s) |
 | 125 | `akpxc` failed before starting the program (run mode only) |
@@ -308,7 +308,7 @@ The request summary (agent, entries, fields, env names, TTL, reason) is the prom
 
 **Why not a plain Yes/No dialog:** a button is exactly what GUI-automation tools (`cua-driver`, `agent-device`, AppleScript System Events, Linux `xdotool`) click. An agent with such a tool could approve its own requests. Touch ID or the password costs the user about a second and closes that hole. A Yes/No mode is not offered, not even as an option, because users would pick it without knowing what they give up.
 
-**If no prompt can be shown** (headless Linux without a polkit agent, SSH session): the request is **denied**. We never fall back to a terminal prompt, because the terminal belongs to the agent.
+**If no prompt can be shown** (headless Linux without a polkit agent, SSH session): the request is **denied** (exit 3). We never fall back to a terminal prompt, because the terminal belongs to the agent.
 
 Prompt timeout: 60 seconds, then the request is denied (exit 5).
 

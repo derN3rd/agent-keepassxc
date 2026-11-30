@@ -272,8 +272,8 @@ func errResp(err error) Resp {
 		return Resp{Exit: 4, Error: "akpxc is not connected to this KeePassXC database; ask the user to run 'akpxc setup'"}
 	case errors.Is(err, kpxc.ErrEntriesDisabled):
 		return Resp{Exit: 4, Error: `searching is disabled in KeePassXC; ask the user to enable "Allow limited access to all entries in connected databases" in KeePassXC → Settings → Browser Integration → Advanced, or use an entry path`}
-	case errors.Is(err, approve.ErrUnavailable):
-		return Resp{Exit: 4, Error: "no approval prompt can be shown on this system; the request was denied"}
+	case errors.Is(err, approve.ErrUnavailable): // a denial (D12)
+		return Resp{Exit: 3, Error: "no approval prompt can be shown here, so the request was denied; ask the user to run akpxc from their logged-in desktop session"}
 	case errors.As(err, &mf):
 		return Resp{Exit: 1, Error: mf.Error()}
 	case errors.Is(err, context.DeadlineExceeded):
