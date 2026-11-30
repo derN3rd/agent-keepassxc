@@ -1,0 +1,470 @@
+// Package daemon holds the per-user daemon: in memory only, each agent
+// session's search grant and approved secrets with their expiry (design §5,
+// §6.2, §6.3). It is the gate that asks for approval.
+package daemon
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/derN3rd/agent-keepassxc/internal/approve"
+	"github.com/derN3rd/agent-keepassxc/internal/config"
+	"github.com/derN3rd/agent-keepassxc/internal/kpxc"
+	"github.com/derN3rd/agent-keepassxc/internal/redact"
+	"github.com/derN3rd/agent-keepassxc/internal/run"
+	"github.com/derN3rd/agent-keepassxc/internal/session"
+)
+
+const (
+	defaultTTL      = 5 * time.Minute
+	totpTTL         = 30 * time.Second
+	approvalTimeout = 60 * time.Second
+)
+
+// ErrUsage marks a request the agent got wrong (exit code 2). It is checked
+// before any approval prompt or KeePassXC call.
+var ErrUsage = errors.New("usage error")
+
+var uuidRe = regexp.MustCompile(`^[0-9a-fA-F]{32}$`)
+
+// KeePass is what the State needs from KeePassXC.
+type KeePass interface {
+	DatabaseEntries(ctx context.Context) ([]kpxc.EntryMeta, error)
+	Logins(ctx context.Context, ref string) (kpxc.Entry, error)
+}
+
+// EnvRequest asks to bind entry fields to env names.
+type EnvRequest struct {
+	Bindings    []run.Binding
+	TTL         time.Duration // 0 means 5m
+	Reason, Cwd string
+}
+
+// Active describes one stored secret. It never holds the value.
+type Active struct {
+	Name, Field string
+	ExpiresAt   time.Time
+}
+
+// MissingFieldError says an entry lacks a requested field. Available lists
+// field names only, never values.
+type MissingFieldError struct {
+	Ref, Field string
+	Available  []string
+}
+
+func (e *MissingFieldError) Error() string {
+	return fmt.Sprintf("entry %s has no field %q; available: %s", e.Ref, e.Field, strings.Join(e.Available, ", "))
+}
+
+type secret struct {
+	field string
+	value []byte
+	exp   time.Time
+}
+
+type sessState struct {
+	sess    session.Session
+	grant   time.Time // search allowed before this
+	secrets map[string]*secret
+}
+
+// State is safe for concurrent use.
+type State struct {
+	kp  KeePass
+	ap  approve.Approver
+	cfg config.Admin
+	now func() time.Time
+
+	prompt chan struct{} // one OS prompt at a time, across sessions
+
+	mu       sync.Mutex // guards sessions; never held during approval or KeePassXC calls
+	sessions map[string]*sessState
+}
+
+// NewState returns an empty State. now defaults to time.Now.
+func NewState(kp KeePass, ap approve.Approver, cfg config.Admin, now func() time.Time) *State {
+	if now == nil {
+		now = time.Now
+	}
+	return &State{kp: kp, ap: ap, cfg: cfg, now: now, prompt: make(chan struct{}, 1), sessions: map[string]*sessState{}}
+}
+
+// approve asks the user unless the admin config skips approval. Prompts are
+// serialized; each gets 60 seconds.
+func (st *State) approve(ctx context.Context, r approve.Request) error {
+	if st.cfg.SkipApproval {
+		return nil
+	}
+	select {
+	case st.prompt <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { <-st.prompt }()
+	ctx, cancel := context.WithTimeout(ctx, approvalTimeout)
+	defer cancel()
+	return st.ap.Approve(ctx, r)
+}
+
+// Search returns entries whose title or URL contains query (case-insensitive;
+// "" matches all). Without a live search grant it asks for approval first.
+func (st *State) Search(ctx context.Context, s session.Session, cwd, query string) ([]kpxc.EntryMeta, error) {
+	if !st.hasGrant(s) {
+		err := st.approve(ctx, approve.Request{Kind: approve.KindSearch, Origin: s.Origin(cwd), TTL: st.cfg.SearchGrant})
+		if err != nil {
+			return nil, err
+		}
+		st.mu.Lock()
+		st.get(s).grant = st.now().Add(st.cfg.SearchGrant)
+		st.mu.Unlock()
+	}
+	metas, err := st.kp.DatabaseEntries(ctx)
+	if err != nil {
+		return nil, err
+	}
+	q := strings.ToLower(query)
+	out := metas[:0]
+	for _, m := range metas {
+		if strings.Contains(strings.ToLower(m.Title), q) || strings.Contains(strings.ToLower(m.URL), q) {
+			out = append(out, m)
+		}
+	}
+	return out, nil
+}
+
+func (st *State) hasGrant(s session.Session) bool {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	ss := st.sweepSession(s.Key)
+	return ss != nil && st.now().Before(ss.grant)
+}
+
+// Env validates req, asks for one approval covering every binding, fetches
+// each distinct entry once, and stores only the requested fields. It stores
+// all bindings or none.
+func (st *State) Env(ctx context.Context, s session.Session, req EnvRequest) ([]Active, error) {
+	ttl, err := st.validate(req)
+	if err != nil {
+		return nil, err
+	}
+
+	// Group bindings by ref, in first-seen order.
+	var refs []string
+	byRef := map[string][]run.Binding{}
+	anyUUID, totp := false, false
+	for _, b := range req.Bindings {
+		if _, seen := byRef[b.Ref]; !seen {
+			refs = append(refs, b.Ref)
+			anyUUID = anyUUID || uuidRe.MatchString(b.Ref)
+		}
+		byRef[b.Ref] = append(byRef[b.Ref], b)
+		totp = totp || b.Field == "totp"
+	}
+
+	r := approve.Request{Kind: approve.KindRead, Origin: s.Origin(req.Cwd), TTL: ttl, TOTP: totp, Reason: req.Reason}
+	labels := st.labels(ctx, anyUUID)
+	for _, ref := range refs {
+		it := approve.Item{Label: ref}
+		if l, ok := labels[strings.ToLower(ref)]; ok && uuidRe.MatchString(ref) {
+			it.Label = l
+		}
+		for _, b := range byRef[ref] {
+			it.Fields = append(it.Fields, approve.FieldBinding{Field: b.Field, Name: b.Name})
+		}
+		r.Items = append(r.Items, it)
+	}
+	if err := approve.Validate(r); err != nil {
+		if errors.Is(err, approve.ErrTooLong) {
+			return nil, fmt.Errorf("%w: the approval prompt would exceed %d characters; request fewer entries or fields per call, or shorten --reason", ErrUsage, approve.MaxMessageRunes)
+		}
+		return nil, err
+	}
+
+	if err := st.approve(ctx, r); err != nil {
+		return nil, err
+	}
+	approved := st.now() // the TTL is absolute from approval
+
+	vals, err := st.fetch(ctx, refs, byRef)
+	if err != nil {
+		return nil, err
+	}
+
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	ss := st.get(s)
+	out := make([]Active, 0, len(req.Bindings))
+	for _, b := range req.Bindings {
+		exp := approved.Add(ttl)
+		if b.Field == "totp" {
+			exp = approved.Add(min(ttl, totpTTL))
+		}
+		if old := ss.secrets[b.Name]; old != nil {
+			clear(old.value)
+		}
+		ss.secrets[b.Name] = &secret{field: b.Field, value: vals[b.Name], exp: exp}
+		out = append(out, Active{Name: b.Name, Field: b.Field, ExpiresAt: exp})
+	}
+	return out, nil
+}
+
+// validate checks everything that needs no prompt or KeePassXC call and
+// returns the effective TTL.
+func (st *State) validate(req EnvRequest) (time.Duration, error) {
+	if len(req.Bindings) == 0 {
+		return 0, fmt.Errorf("%w: no NAME=REF:FIELD given", ErrUsage)
+	}
+	seen := map[string]bool{}
+	for _, b := range req.Bindings {
+		if err := run.ValidateName(b.Name); err != nil {
+			return 0, fmt.Errorf("%w: %w", ErrUsage, err)
+		}
+		if b.Ref == "" || b.Field == "" {
+			return 0, fmt.Errorf("%w: %s: REF and FIELD must not be empty", ErrUsage, b.Name)
+		}
+		if seen[b.Name] {
+			return 0, fmt.Errorf("%w: name %s given twice; use each name once", ErrUsage, b.Name)
+		}
+		seen[b.Name] = true
+	}
+	switch ttl := req.TTL; {
+	case ttl < 0:
+		return 0, fmt.Errorf("%w: TTL must not be negative", ErrUsage)
+	case ttl == 0:
+		return min(defaultTTL, st.cfg.MaxTTL), nil
+	case ttl > st.cfg.MaxTTL:
+		return 0, fmt.Errorf("%w: TTL %v exceeds the maximum of %v; use a shorter --ttl", ErrUsage, ttl, st.cfg.MaxTTL)
+	default:
+		return ttl, nil
+	}
+}
+
+// labels maps lower-case UUIDs to prompt labels. Any failure yields no
+// labels, so the prompt shows the UUID.
+func (st *State) labels(ctx context.Context, needed bool) map[string]string {
+	if !needed {
+		return nil
+	}
+	metas, err := st.kp.DatabaseEntries(ctx)
+	if err != nil {
+		return nil
+	}
+	out := make(map[string]string, len(metas))
+	for _, m := range metas {
+		out[strings.ToLower(m.UUID)] = approve.EntryLabel(m.Title, m.URL)
+	}
+	return out
+}
+
+// fetch calls Logins once per ref and returns a copy of each requested
+// value by env name. Every value KeePassXC returned is zeroed before fetch
+// returns; on error, so are the copies made so far.
+func (st *State) fetch(ctx context.Context, refs []string, byRef map[string][]run.Binding) (vals map[string][]byte, err error) {
+	vals = map[string][]byte{}
+	defer func() {
+		if err != nil {
+			for _, v := range vals {
+				clear(v)
+			}
+			vals = nil
+		}
+	}()
+	for _, ref := range refs {
+		if err := ctx.Err(); err != nil {
+			return vals, err
+		}
+		e, err := st.kp.Logins(ctx, ref)
+		if err == nil {
+			err = ctx.Err()
+		}
+		for _, b := range byRef[ref] {
+			if err != nil {
+				break
+			}
+			v, ok := e.Fields[b.Field]
+			if !ok {
+				err = &MissingFieldError{Ref: ref, Field: b.Field, Available: fieldNames(e.Fields)}
+				break
+			}
+			vals[b.Name] = slices.Clone(v)
+		}
+		for _, v := range e.Fields { // invariant 7: drop everything else at once
+			clear(v)
+		}
+		if err != nil {
+			return vals, err
+		}
+	}
+	return vals, nil
+}
+
+// fieldNames lists names only: username, password, totp, then custom
+// attributes sorted.
+func fieldNames(fields map[string][]byte) []string {
+	var std, custom []string
+	for _, n := range []string{"username", "password", "totp"} {
+		if _, ok := fields[n]; ok {
+			std = append(std, n)
+		}
+	}
+	for n := range fields {
+		if n != "username" && n != "password" && n != "totp" {
+			custom = append(custom, n)
+		}
+	}
+	sort.Strings(custom)
+	return append(std, custom...)
+}
+
+// get returns s's state, creating it. Callers hold st.mu.
+func (st *State) get(s session.Session) *sessState {
+	ss := st.sessions[s.Key]
+	if ss == nil {
+		ss = &sessState{sess: s, secrets: map[string]*secret{}}
+		st.sessions[s.Key] = ss
+	}
+	return ss
+}
+
+// sweepSession zeroes and removes key's expired secrets and grant, drops the
+// session if nothing is left, and returns what remains (or nil). Callers hold
+// st.mu.
+func (st *State) sweepSession(key string) *sessState {
+	ss := st.sessions[key]
+	if ss == nil {
+		return nil
+	}
+	now := st.now()
+	for name, sec := range ss.secrets {
+		if !now.Before(sec.exp) {
+			clear(sec.value)
+			delete(ss.secrets, name)
+		}
+	}
+	if !now.Before(ss.grant) {
+		ss.grant = time.Time{}
+	}
+	if len(ss.secrets) == 0 && ss.grant.IsZero() {
+		delete(st.sessions, key)
+		return nil
+	}
+	return ss
+}
+
+// Sweep zeroes and removes every expired secret and grant.
+func (st *State) Sweep() {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	for key := range st.sessions {
+		st.sweepSession(key)
+	}
+}
+
+// Unenv removes names from s, or everything with all. If any name is not
+// active, it removes nothing and returns a usage error naming them.
+func (st *State) Unenv(s session.Session, names []string, all bool) error {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	ss := st.sweepSession(s.Key)
+	if all {
+		if ss != nil {
+			for _, sec := range ss.secrets {
+				clear(sec.value)
+			}
+			ss.secrets = map[string]*secret{}
+			st.sweepSession(s.Key)
+		}
+		return nil
+	}
+	if len(names) == 0 {
+		return fmt.Errorf("%w: name the secrets to remove, or use --all", ErrUsage)
+	}
+	var unknown []string
+	for _, n := range names {
+		if ss == nil || ss.secrets[n] == nil {
+			unknown = append(unknown, n)
+		}
+	}
+	if len(unknown) > 0 {
+		return fmt.Errorf("%w: not set: %s; run akpxc env to list active names", ErrUsage, strings.Join(unknown, ", "))
+	}
+	for _, n := range names {
+		if sec := ss.secrets[n]; sec != nil {
+			clear(sec.value)
+			delete(ss.secrets, n)
+		}
+	}
+	st.sweepSession(s.Key)
+	return nil
+}
+
+// List returns s's unexpired secrets, without values, sorted by name.
+func (st *State) List(s session.Session) []Active {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	var out []Active
+	if ss := st.sweepSession(s.Key); ss != nil {
+		for name, sec := range ss.secrets {
+			out = append(out, Active{Name: name, Field: sec.field, ExpiresAt: sec.exp})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+// Secrets returns copies of s's unexpired values, sorted by name. The caller
+// owns the copies and should zero them when done.
+func (st *State) Secrets(s session.Session) []redact.Secret {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	var out []redact.Secret
+	if ss := st.sweepSession(s.Key); ss != nil {
+		for name, sec := range ss.secrets {
+			out = append(out, redact.Secret{Name: name, Value: slices.Clone(sec.value)})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+// DropDead removes, zeroing every value, each session for which alive is
+// false. alive runs without the lock held.
+func (st *State) DropDead(alive func(session.Session) bool) {
+	st.mu.Lock()
+	var all []session.Session
+	for _, ss := range st.sessions {
+		all = append(all, ss.sess)
+	}
+	st.mu.Unlock()
+	for _, s := range all {
+		if alive(s) {
+			continue
+		}
+		// A session key never comes back to life (it includes the start
+		// time), so dropping secrets stored since the snapshot is right.
+		st.mu.Lock()
+		if ss := st.sessions[s.Key]; ss != nil {
+			for _, sec := range ss.secrets {
+				clear(sec.value)
+			}
+			delete(st.sessions, s.Key)
+		}
+		st.mu.Unlock()
+	}
+}
+
+// Empty reports whether no session holds a live grant or secret.
+func (st *State) Empty() bool {
+	st.Sweep()
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return len(st.sessions) == 0
+}
