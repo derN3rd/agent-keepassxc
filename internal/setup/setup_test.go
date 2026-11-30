@@ -3,6 +3,7 @@ package setup
 import (
 	"bytes"
 	"context"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -229,7 +230,10 @@ func fakeService(t *testing.T, d *Deps, pid int) {
 			if err != nil {
 				return
 			}
-			c.Close()
+			// Like the real daemon, keep the connection open until the
+			// client hangs up; closing at once races the client's
+			// LOCAL_PEERPID lookup.
+			go func() { io.Copy(io.Discard, c); c.Close() }()
 		}
 	}()
 	d.SocketPath = func() (string, error) { return sock, nil }
