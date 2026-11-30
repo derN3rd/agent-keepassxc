@@ -7,7 +7,8 @@ Run this by hand before every release.
 - Use a **throwaway KeePassXC database**. Never your real one.
 - Build: `go build -o akpxc ./cmd/akpxc`
 - KeePassXC ≥ 2.8.0, browser integration on.
-- In the database's browser integration settings: "Allow limited access to all entries in connected databases" **on**, "Always allow access to entries" **off**.
+- In KeePassXC → Settings → Browser Integration → Advanced: "Allow limited access to all entries in connected databases" **on**.
+- "Always allow access to entries" **off**.
 - Add entries `A` to `F` (6 in total) to the database. Entry `A` has username `testuser` and password `testpass`.
 - Start every item from a clean state: `akpxc unenv --all`.
 

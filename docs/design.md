@@ -50,9 +50,9 @@ AI coding agents (Claude Code, Codex, Gemini CLI, opencode, …) increasingly ne
 |---|---|---|---|---|
 | macOS 13+ (arm64, amd64) | 1 | Unix socket in `confstr(_CS_DARWIN_USER_TEMP_DIR)` | LocalAuthentication (Touch ID, Apple Watch, or login password) | Requires cgo; signed and notarized release binary |
 | Linux (amd64, arm64) | 1 | Unix socket in `$XDG_RUNTIME_DIR/app/org.keepassxc.KeePassXC/` (legacy symlink in `$XDG_RUNTIME_DIR`), Snap: `$SNAP_USER_COMMON` | polkit (`pkcheck --allow-user-interaction`) with our own action, `auth_self` | Needs the polkit policy file installed by the package |
-| Windows 10+ (amd64, arm64) | 2 | Named pipe `org.keepassxc.KeePassXC.BrowserServer_<USERNAME>` | Windows Hello (`UserConsentVerifier`) | Built and tested in CI. No release binaries until the Windows Hello prompt exists, because without a prompt every request would be denied (§7.2) |
+| Windows 10+ (amd64, arm64) | 2 | Named pipe `org.keepassxc.KeePassXC.BrowserServer_<USERNAME>` | Windows Hello (`UserConsentVerifier`) | Built in CI. No release binaries until the Windows Hello prompt exists, because without a prompt every request would be denied (§7.2) |
 
-Tier 1: every release is tested manually on the platform, and bugs block releases. Tier 2: built and unit-tested in CI, and bugs are fixed on a best-effort basis.
+Tier 1: every release is tested manually on the platform, and bugs block releases. Tier 2: built in CI, and bugs are fixed on a best-effort basis.
 
 **Why Windows is included at all:** the KeePassXC integration is the same protocol on all three platforms; only the transport (socket vs. named pipe) and the approval prompt differ. Both are small, isolated, per-OS files (see §10). Supporting Windows costs little and widens the audience.
 
@@ -149,7 +149,7 @@ A **session** is one running agent instance. Grants and secrets belong to a sess
 - It walks the process tree upward to the first process whose executable matches a known agent (`claude`, `codex`, `gemini`, `opencode`, `cursor-agent`, `aider`, `goose`, `amp`, …; the list lives in code). Detection uses `argv[0]` as well as the executable path, because some agents run from versioned executables (Claude Code's executable is `~/.local/share/claude/versions/<version>`; `argv[0]` is `~/.local/bin/claude`). If none matches, the session is the grandparent of `akpxc` (the process that spawned the agent's shell).
 - Session key = `(pid, process start time)`, so PID reuse cannot inherit a session.
 - The daemon answers only peers with its own uid, and rejects a peer whose process started after the daemon accepted the connection (the PID was reused). On Linux this check is coarse: start times derive from `btime`, which has 1-second precision. The Linux plan must revisit it.
-- When the session process exits, the daemon drops everything belonging to it (liveness check every 15 seconds and on every request).
+- When the session process exits, the daemon drops everything belonging to it (liveness check every 15 seconds).
 - Every approval prompt shows where the request comes from:
   - the **agent** (e.g. Claude Code, Codex), detected from the session process's executable path and arguments;
   - the **host app** it runs in (e.g. T3 Code, Ghostty, VS Code), the first GUI app further up the process tree;
@@ -170,7 +170,7 @@ Prints the agent guide (`docs/agent-guide.md`, embedded into the binary with `go
 
 ### 6.2 `akpxc search <query> [--json]`
 
-- First call in a session triggers an approval prompt: "*allow Claude Code (T3 Code, ~/git/shop) to search entry titles and URLs in KeePassXC for 5 minutes*" (macOS prepends "akpxc is trying to " and appends the final period, §7.2) After approval, searches are free for 5 minutes. After expiry, the next search prompts again.
+- First call in a session triggers an approval prompt: "*allow Claude Code (T3 Code, ~/git/shop) to search entry titles and URLs in KeePassXC for 5 minutes*" (macOS prepends "akpxc is trying to " and appends the final period, §7.2). After approval, searches are free for 5 minutes. After expiry, the next search prompts again.
 - Search is optional: it needs KeePassXC's "Allow limited access to all entries in connected databases" setting; without it, agents use entry paths (§6.3).
 - Fetches `get-database-entries` **before** the prompt, so a locked or closed KeePassXC, or one with searching disabled, fails at once without a prompt (D29). The list is filtered and returned only after approval and dropped if the user denies.
 - Filters locally (case-insensitive substring on title and URL host), prints `uuid`, `title`, `url` (tab-separated, or JSON with `--json`). The daemon cuts every URL to its host before matching and before answering, and drops it if it contains `@`: a URL may carry a username or password, which a query could otherwise probe character by character.
@@ -399,7 +399,7 @@ packaging/            polkit policy, Homebrew formula, goreleaser config
 site/                 homepage (static)
 ```
 
-OS-specific code lives **only** in files with build tags or `_<os>.go` suffixes inside `internal/session`, `internal/approve`, `internal/transport`, `internal/config` (admin config ownership check), `internal/setup` (service install), `internal/daemon` (detached spawn only). Everything else is portable.
+OS-specific code lives **only** in files with build tags or `_<os>.go` suffixes inside `internal/session`, `internal/approve`, `internal/transport`, `internal/config` (admin config ownership check), `internal/setup` (service install), `internal/daemon` (process spawn, daemon lock, socket-dir ownership), `internal/run` (signals, fd hygiene). Everything else is portable.
 
 ### 10.3 Dependencies
 
