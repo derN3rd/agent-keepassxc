@@ -118,7 +118,8 @@ func procName(p Proc) string {
 
 // Origin describes where a request comes from, for approval prompts:
 // "Claude Code in T3 Code · ~/git/shop". Agent, process name and cwd are
-// controlled by the agent, so control and format characters are replaced.
+// controlled by the agent, so every non-graphic rune (control, format, line
+// and paragraph separators) is replaced to keep it on one prompt line.
 func (s Session) Origin(cwd string) string {
 	out := s.Agent
 	if out == "" {
@@ -138,7 +139,7 @@ func (s Session) Origin(cwd string) string {
 		out += " · " + cwd
 	}
 	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+		if !unicode.IsGraphic(r) && r != ' ' {
 			return '?'
 		}
 		return r

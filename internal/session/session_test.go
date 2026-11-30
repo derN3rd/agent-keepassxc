@@ -31,6 +31,7 @@ func TestOrigin(t *testing.T) {
 		{Session{PID: 7, Agent: "Codex"}, "", "Codex"},
 		// Process names and directories are chosen by the agent: control and
 		// bidi characters must not reach the approval prompt.
+		{Session{PID: 9, Agent: "Codex"}, "/tmp/x\u2028\u2029y", "Codex · /tmp/x??y"},
 		{Session{PID: 9, Name: "a\nb\u202e"}, "/tmp/x\n  \"GitHub\"", "Unknown agent (a?b?, pid 9) · /tmp/x?  \"GitHub\""},
 	}
 	for _, c := range cases {
@@ -98,8 +99,8 @@ func TestIdentifyWalk(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.PID == 110 {
-		t.Errorf("peer matched itself: %+v", s)
+	if s.PID != 50 {
+		t.Errorf("peer named like an agent: got session %+v, want grandparent 50", s)
 	}
 
 	// Parent is pid 1: no session process to bind to.
@@ -119,6 +120,9 @@ func TestIdentifyWalk(t *testing.T) {
 func TestIdentifySelf(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("not supported on windows yet")
+	}
+	if os.Getppid() == 1 {
+		t.Skip("parent is pid 1 (e.g. go test as a container's init): orphans have no session")
 	}
 	s, err := Identify(os.Getpid())
 	if err != nil {

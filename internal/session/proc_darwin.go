@@ -1,11 +1,15 @@
 package session
 
+// #include <libproc.h>
+import "C"
+
 import (
 	"bytes"
 	"encoding/binary"
 	"errors"
 	"net"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/unix"
 )
@@ -20,27 +24,34 @@ func procInfo(pid int) (Proc, error) {
 	}
 	st := k.Proc.P_starttime
 	p := Proc{PID: pid, PPID: int(k.Eproc.Ppid), Start: time.Unix(st.Sec, int64(st.Usec)*1000)}
-	// Arguments of other users' processes are not readable; they are only
-	// needed for labels, so leave them empty.
+	// Exe is the kernel's resolved path of the running image, not the
+	// (relative or symlinked) path passed to execve: the daemon compares it
+	// with its own executable. Other users' processes may be unreadable;
+	// Exe and Args are then left empty (they are only labels for those).
+	var buf [C.PROC_PIDPATHINFO_MAXSIZE]C.char
+	if n := C.proc_pidpath(C.int(pid), unsafe.Pointer(&buf[0]), C.uint32_t(len(buf))); n > 0 {
+		p.Exe = C.GoStringN(&buf[0], n)
+	}
 	if b, err := unix.SysctlRaw("kern.procargs2", pid); err == nil {
-		p.Exe, p.Args = parseProcargs(b)
+		p.Args = parseProcargs(b)
 	}
 	return p, nil
 }
 
-// parseProcargs parses kern.procargs2: argc (int32), the exec path, NUL
-// padding, then argc NUL-terminated arguments (environment follows).
-func parseProcargs(b []byte) (exe string, args []string) {
+// parseProcargs returns the arguments from kern.procargs2: argc (int32), the
+// exec path, NUL padding, then argc NUL-terminated arguments (environment
+// follows).
+func parseProcargs(b []byte) (args []string) {
 	if len(b) < 4 {
-		return "", nil
+		return nil
 	}
 	argc := int(int32(binary.NativeEndian.Uint32(b)))
 	b = b[4:]
 	i := bytes.IndexByte(b, 0)
 	if i < 0 {
-		return "", nil
+		return nil
 	}
-	exe, b = string(b[:i]), bytes.TrimLeft(b[i:], "\x00")
+	b = bytes.TrimLeft(b[i:], "\x00")
 	for ; argc > 0 && len(args) < 4096; argc-- {
 		i := bytes.IndexByte(b, 0)
 		if i < 0 {
@@ -48,7 +59,7 @@ func parseProcargs(b []byte) (exe string, args []string) {
 		}
 		args, b = append(args, string(b[:i])), b[i+1:]
 	}
-	return exe, args
+	return args
 }
 
 func sockopt(c *net.UnixConn, f func(fd int) error) error {
