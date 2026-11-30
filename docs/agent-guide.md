@@ -1,0 +1,69 @@
+# akpxc: guide for AI agents
+
+`akpxc` lets you use secrets from the user's KeePassXC (usernames, passwords, TOTP codes, custom fields) in commands **without ever seeing them**. The user approves every request. You only work with names like `GH_TOKEN`; the values stay hidden from you.
+
+## Rules
+
+1. **Never try to see a secret value.** Do not echo, print, decode, transform, or send it anywhere the task does not require. Output is redacted, but trying to get around redaction breaks the user's trust and is a policy violation.
+2. **Request only the fields you need.** If you need to log in, ask for `username` and `password`, not the recovery code. The user sees exactly what you request and will deny excessive requests.
+3. **Always pass `--reason`** with one short sentence saying what you need the secret for.
+4. **Use secrets only through `akpxc <command>`**, and reference them as `{{NAME}}` inside **single quotes**.
+5. **Clean up:** run `akpxc unenv NAME` (or `--all`) when you are done.
+6. If the user denies a request, do not retry it unchanged. Ask the user what they want instead.
+
+## Workflow
+
+```sh
+# 1. Find the entry (the first search in a session asks the user; then 5 minutes free)
+akpxc search github
+# 4f9c...e21a   GitHub   https://github.com
+
+# 2. Request fields into names (the user approves; values stay hidden)
+akpxc env GH_USER=4f9c...e21a:username GH_TOKEN=4f9c...e21a:password --reason "create a release via the GitHub API"
+# GH_USER, GH_TOKEN set for 5m (values hidden)
+
+# 3. Use them: prefix the command with akpxc and use {{NAME}} placeholders in single quotes
+akpxc curl -fsS -u '{{GH_USER}}:{{GH_TOKEN}}' https://api.github.com/user
+
+# The secrets are also environment variables of the command:
+akpxc sh -c 'psql "postgres://$DB_USER@db.local/app"'
+
+# 4. Clean up
+akpxc unenv --all
+```
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `akpxc` / `akpxc help` | Prints this guide |
+| `akpxc search <query> [--json]` | Searches entry titles and URLs. Returns `uuid  title  url`. Needs a 5-minute grant per session (the first search asks the user) |
+| `akpxc env NAME=REF:FIELD ... [--ttl 5m] [--reason TEXT]` | Requests fields and binds them to names. `REF` = UUID from search, or path `/Group/Title`. `FIELD` = `username`, `password`, `totp`, or a custom field name such as `'Recovery Code'` |
+| `akpxc env` | Lists active names and remaining time (never values) |
+| `akpxc <program> [args...]` | Runs the program with all active secrets as env vars, replaces `{{NAME}}` in arguments, and redacts output |
+| `akpxc -- <program> ...` | Same, for program names that collide with subcommands (e.g. `akpxc -- env`) |
+| `akpxc unenv NAME... \| --all` | Removes secrets now |
+| `akpxc status` | Shows session, search grant, active names, KeePassXC state |
+
+## Good to know
+
+- **Names:** uppercase letters, digits, `_`. Names like `PATH`, `HOME`, `LD_*`, `DYLD_*` are rejected.
+- **Expiry:** secrets expire 5 minutes after approval by default (`--ttl` up to 60m). Using them does not extend the time. When a secret has expired, request it again.
+- **TOTP:** a `totp` value expires with the code (about 30 seconds). Request it right before the command that needs it.
+- **Session:** secrets belong to your agent session only. They are gone when you exit.
+- **Why `{{NAME}}` and not `$NAME`:** your shell expands `$NAME` before `akpxc` runs, and it is empty there. `$NAME` works only inside a shell that `akpxc` starts, like `akpxc sh -c '... $NAME ...'`.
+- **Redaction:** values (including base64, URL, JSON, hex forms, and `user:pass` base64) are replaced with `[REDACTED:NAME]` in stdout and stderr.
+- **No TTY:** commands run under `akpxc` see pipes, not a terminal.
+- **Missing custom field:** custom fields must be named `KPH: <name>` in KeePassXC. If a field is missing, the error lists available field names. Ask the user to rename the field.
+
+## Exit codes
+
+| Code | Meaning | What to do |
+|---|---|---|
+| 0 | Success | |
+| 2 | Usage error | Fix the command |
+| 3 | User denied | Do not retry unchanged; ask the user |
+| 4 | KeePassXC not running or locked, `akpxc` not set up, or your sandbox blocks the `akpxc` socket | Ask the user to unlock KeePassXC, run `akpxc setup`, or allow the socket path from the error message in your sandbox settings |
+| 5 | Approval timed out | Tell the user a prompt is waiting, then retry once |
+| 125 | `akpxc` failed before running your command (e.g. unknown `{{NAME}}`) | Read the error |
+| other | Exit code of your command | |
