@@ -152,7 +152,7 @@ A **session** is one running agent instance. Grants and secrets belong to a sess
   - the **host app** it runs in (e.g. T3 Code, Ghostty, VS Code), the first GUI app further up the process tree;
   - the agent's **working directory** (usually the project).
 
-  Example: `Claude Code in T3 Code · ~/git/shop`. Unknown agents are shown as `Unknown agent (<process name>, pid <n>)`.
+  Example: `Claude Code (T3 Code, ~/git/shop)`, or `Claude Code (~/git/shop)` without a host app. Unknown agents are shown as `unknown agent <process name> (pid <n>, <host app>, <cwd>)`, e.g. `unknown agent zsh (pid 42, ~/git/shop)`.
 - This is informational. A hostile agent can rename its executable, so the label is not a security boundary. The approval itself is (§7).
 
 ## 6. Command-line interface
@@ -167,7 +167,7 @@ Prints the agent guide (`docs/agent-guide.md`, embedded into the binary with `go
 
 ### 6.2 `akpxc search <query> [--json]`
 
-- First call in a session triggers an approval prompt: "*allow Claude Code in T3 Code · ~/git/shop to search entry titles and URLs in KeePassXC for 5 minutes.*" (macOS prepends "akpxc is trying to ", §7.2) After approval, searches are free for 5 minutes. After expiry, the next search prompts again.
+- First call in a session triggers an approval prompt: "*allow Claude Code (T3 Code, ~/git/shop) to search entry titles and URLs in KeePassXC for 5 minutes.*" (macOS prepends "akpxc is trying to ", §7.2) After approval, searches are free for 5 minutes. After expiry, the next search prompts again.
 - Fetches `get-database-entries`, filters locally (case-insensitive substring on title and URL), prints `uuid`, `title`, `url` (tab-separated, or JSON with `--json`).
 
 **Why a grant instead of a prompt per search:** search results contain no secrets, and agents often refine queries. A prompt per search would train users to approve blindly, which hurts security more than a short grant.
@@ -180,7 +180,7 @@ Requests secrets and binds them to names for this session.
 - `FIELD` is `username`, `password`, `totp`, or the name of a custom attribute **without** the `KPH: ` prefix (e.g. `Recovery Code`; quote it).
 - `NAME` must match `^[A-Z_][A-Z0-9_]*$` and must not shadow critical variables (`PATH`, `HOME`, `LD_*`, `DYLD_*`, …).
 - `--ttl` defaults to `5m`. The maximum is `60m` (configurable only in the admin config, §7.3). The TTL is absolute from approval. Use does not extend it, so a busy agent loop cannot keep a secret alive forever.
-- `--reason` is optional free text, capped at 100 characters in the prompt. The prompt labels it *"Agent's stated reason (unverified)"*.
+- `--reason` is optional free text, capped at 100 characters in the prompt. The prompt labels it *"Reason given by the agent (unverified)"*.
 - Without arguments, `akpxc env` lists active names with remaining TTL. **It never prints values.**
 
 **Flow for one call:**
@@ -189,11 +189,19 @@ Requests secrets and binds them to names for this session.
 2. **Approval prompt (ours, §7):** one prompt per `env` call, covering all entries and fields in it, for example:
 
    ```
-   allow Claude Code in T3 Code · ~/git/shop to read from KeePassXC:
-     "GitHub" (https://github.com) → username → GH_USER, password → GH_PASS
-   Valid for 5 minutes.
-   Agent's stated reason (unverified): "push release tag"
+   allow Claude Code (T3 Code, ~/git/shop) to read these KeePassXC fields for 5 minutes:
+
+   GitHub — github.com
+      username as GH_USER
+      password as GH_PASS
+   AWS prod — console.aws.amazon.com
+      Recovery Code as AWS_RC
+   TOTP codes expire after about 30 seconds.
+
+   Reason given by the agent (unverified): push release tag
    ```
+
+   An entry referenced by UUID is shown as `{title} — {URL host}` (the whole URL if it has no host, just the title if there is no URL; never userinfo). An entry referenced by path is shown as its path (`Internet/GitHub`). The TOTP line appears only when `totp` is requested. The reason line appears only when `--reason` is given; one trailing period is dropped because macOS adds its own.
 
    macOS shows this after "akpxc is trying to " (§7.2). This is where you deny a request that asks for more fields than needed (e.g. a recovery code when username and password suffice).
 3. **KeePassXC access dialog:** `get-logins` per entry. KeePassXC shows its own dialog unless the entry is remembered (§8.2 explains why we keep this second step).
@@ -445,6 +453,7 @@ Homepage: static site on GitHub Pages from `site/`, no framework. Pages: landing
 | D20 | Redact the union of all matches, not the longest match at each position | A greedy scan leaks the tail of a secret that overlaps an earlier, shorter one (`ab` then `bcdef` in `abcdef`) (§6.6) |
 | D21 | Prompt copy is phrased to follow macOS's "<app> is trying to" prefix | macOS prepends it to the reason (§7.2) |
 | D22 | Prompt text capped at 400 characters; longer requests are rejected, not truncated | macOS cuts the prompt after ~22 lines, hiding items, TTL, and reason (§7.2) |
+| D23 | Prompt layout chosen by the maintainer from real macOS renderings (grouped entries, 'field as NAME') | Easier to scan than one dense line per entry; the reason sits apart from what is requested (§6.3) |
 
 ## 13. Open items and future work
 

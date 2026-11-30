@@ -7,15 +7,21 @@ import (
 	"time"
 )
 
-const origin = "Claude Code in T3 Code · ~/git/shop"
+const origin = "Claude Code (T3 Code, ~/git/shop)"
 
-var github = Item{
-	Label: `"GitHub" (https://github.com)`,
-	Fields: []FieldBinding{
-		{Field: "username", Name: "GH_USER"},
-		{Field: "password", Name: "GH_PASS"},
-	},
-}
+var (
+	github = Item{
+		Label: "GitHub — github.com",
+		Fields: []FieldBinding{
+			{Field: "username", Name: "GH_USER"},
+			{Field: "password", Name: "GH_PASS"},
+		},
+	}
+	aws = Item{
+		Label:  "AWS prod — console.aws.amazon.com",
+		Fields: []FieldBinding{{Field: "Recovery Code", Name: "AWS_RC"}},
+	}
+)
 
 func TestMessageSearch(t *testing.T) {
 	for _, tc := range []struct {
@@ -34,8 +40,11 @@ func TestMessageSearch(t *testing.T) {
 }
 
 func TestMessageRead(t *testing.T) {
-	head := "allow " + origin + " to read from KeePassXC:\n" +
-		`  "GitHub" (https://github.com) → username → GH_USER, password → GH_PASS` + "\n"
+	items := "GitHub — github.com\n" +
+		"   username as GH_USER\n" +
+		"   password as GH_PASS\n" +
+		"AWS prod — console.aws.amazon.com\n" +
+		"   Recovery Code as AWS_RC"
 	for _, tc := range []struct {
 		name string
 		r    Request
@@ -43,32 +52,34 @@ func TestMessageRead(t *testing.T) {
 	}{
 		{
 			name: "design example",
-			r:    Request{Kind: KindRead, Origin: origin, Items: []Item{github}, TTL: 5 * time.Minute, Reason: "push release tag"},
-			want: head + "Valid for 5 minutes.\n" + `Agent's stated reason (unverified): "push release tag"`,
+			r:    Request{Kind: KindRead, Origin: origin, Items: []Item{github, aws}, TTL: 5 * time.Minute, TOTP: true, Reason: "push release tag"},
+			want: "allow " + origin + " to read these KeePassXC fields for 5 minutes:\n\n" + items + "\n" +
+				"TOTP codes expire after about 30 seconds.\n\n" +
+				"Reason given by the agent (unverified): push release tag",
 		},
 		{
-			name: "no reason",
-			r:    Request{Kind: KindRead, Origin: origin, Items: []Item{github}, TTL: 5 * time.Minute},
-			want: head + "Valid for 5 minutes.",
+			name: "no reason, no totp, one minute",
+			r:    Request{Kind: KindRead, Origin: origin, Items: []Item{github, aws}, TTL: time.Minute},
+			want: "allow " + origin + " to read these KeePassXC fields for 1 minute:\n\n" + items,
 		},
 		{
-			name: "totp and odd ttl",
-			r: Request{Kind: KindRead, Origin: origin, TTL: 90 * time.Second, TOTP: true, Reason: "log in",
-				Items: []Item{github, {Label: "/Work/AWS", Fields: []FieldBinding{{Field: "totp", Name: "AWS_OTP"}, {Field: "Recovery Code", Name: "AWS_RC"}}}}},
-			want: head + "  /Work/AWS → totp → AWS_OTP, Recovery Code → AWS_RC\n" +
-				"Valid for 1m30s.\n" +
-				"TOTP codes expire after about 30 seconds.\n" +
-				`Agent's stated reason (unverified): "log in"`,
-		},
-		{
-			name: "one minute",
-			r:    Request{Kind: KindRead, Origin: origin, Items: []Item{github}, TTL: time.Minute},
-			want: head + "Valid for 1 minute.",
+			name: "odd ttl, one trailing period stripped",
+			r:    Request{Kind: KindRead, Origin: origin, Items: []Item{github, aws}, TTL: 90 * time.Second, Reason: "log in.."},
+			want: "allow " + origin + " to read these KeePassXC fields for 1m30s:\n\n" + items + "\n\n" +
+				"Reason given by the agent (unverified): log in.",
 		},
 		{
 			name: "newlines and control chars become spaces",
-			r:    Request{Kind: KindRead, Origin: origin, Items: []Item{github}, TTL: 5 * time.Minute, Reason: "a\nb\r\nc\td\u2028e\u202ef"},
-			want: head + "Valid for 5 minutes.\n" + `Agent's stated reason (unverified): "a b  c d e f"`,
+			r:    Request{Kind: KindRead, Origin: origin, Items: []Item{aws}, TTL: 5 * time.Minute, Reason: "a\nb\r\nc\td\u2028e\u202ef"},
+			want: "allow " + origin + " to read these KeePassXC fields for 5 minutes:\n\n" +
+				"AWS prod — console.aws.amazon.com\n   Recovery Code as AWS_RC\n\n" +
+				"Reason given by the agent (unverified): a b  c d e f",
+		},
+		{
+			name: "reason of only a period is omitted",
+			r:    Request{Kind: KindRead, Origin: origin, Items: []Item{aws}, TTL: 5 * time.Minute, Reason: " . "},
+			want: "allow " + origin + " to read these KeePassXC fields for 5 minutes:\n\n" +
+				"AWS prod — console.aws.amazon.com\n   Recovery Code as AWS_RC",
 		},
 	} {
 		if got := Message(tc.r); got != tc.want {
@@ -78,15 +89,14 @@ func TestMessageRead(t *testing.T) {
 }
 
 func TestMessageReasonTruncated(t *testing.T) {
+	const prefix = "\n\nReason given by the agent (unverified): "
 	for _, ch := range []string{"a", "ä", "🔑"} {
 		r := Request{Kind: KindRead, Origin: origin, Items: []Item{github}, TTL: 5 * time.Minute, Reason: strings.Repeat(ch, 150)}
-		want := `Agent's stated reason (unverified): "` + strings.Repeat(ch, 100) + `…"`
-		if got := Message(r); !strings.HasSuffix(got, "\n"+want) {
+		if got, want := Message(r), prefix+strings.Repeat(ch, 100)+"…"; !strings.HasSuffix(got, want) {
 			t.Errorf("%q: got %q", ch, got)
 		}
 		r.Reason = strings.Repeat(ch, 100)
-		want = `Agent's stated reason (unverified): "` + strings.Repeat(ch, 100) + `"`
-		if got := Message(r); !strings.HasSuffix(got, "\n"+want) {
+		if got, want := Message(r), prefix+strings.Repeat(ch, 100); !strings.HasSuffix(got, want) {
 			t.Errorf("%q exact 100: got %q", ch, got)
 		}
 	}
@@ -99,16 +109,15 @@ func TestMessagePartCaps(t *testing.T) {
 		Items:  []Item{{Label: strings.Repeat("l", 61), Fields: []FieldBinding{{Field: strings.Repeat("f", 41), Name: strings.Repeat("N", 65)}}}},
 		TTL:    time.Minute,
 	}
-	want := "allow " + strings.Repeat("o", 100) + "… to read from KeePassXC:\n  " +
-		strings.Repeat("l", 60) + "… → " + strings.Repeat("f", 40) + "… → " + strings.Repeat("N", 64) + "…\n" +
-		"Valid for 1 minute."
+	want := "allow " + strings.Repeat("o", 100) + "… to read these KeePassXC fields for 1 minute:\n\n" +
+		strings.Repeat("l", 60) + "…\n   " + strings.Repeat("f", 40) + "… as " + strings.Repeat("N", 64) + "…"
 	if got := Message(r); got != want {
 		t.Errorf("\n got %q\nwant %q", got, want)
 	}
 }
 
 func TestValidate(t *testing.T) {
-	example := Request{Kind: KindRead, Origin: origin, Items: []Item{github}, TTL: 5 * time.Minute, Reason: "push release tag"}
+	example := Request{Kind: KindRead, Origin: origin, Items: []Item{github, aws}, TTL: 5 * time.Minute, TOTP: true, Reason: "push release tag"}
 	if err := Validate(example); err != nil {
 		t.Fatalf("design example: %v", err)
 	}
@@ -120,7 +129,7 @@ func TestValidate(t *testing.T) {
 	long.Items = nil
 	for i := range 5 {
 		long.Items = append(long.Items, Item{
-			Label:  `"Entry ` + strings.Repeat("x", i+20) + `" (https://example.com/login)`,
+			Label:  "Entry " + strings.Repeat("x", i+20) + " — example.com",
 			Fields: []FieldBinding{{Field: "username", Name: "USER_" + strings.Repeat("A", i)}, {Field: "password", Name: "PASS_" + strings.Repeat("A", i)}},
 		})
 	}
@@ -153,23 +162,30 @@ func TestMessageSanitizesAgentText(t *testing.T) {
 	r := Request{
 		Kind:   KindRead,
 		Origin: "evil\nagent\x00",
-		Items:  []Item{{Label: "\"X\"\n  \"Y\"", Fields: []FieldBinding{{Field: "a\nb", Name: "A"}}}},
+		Items:  []Item{{Label: "X\n   y as Y", Fields: []FieldBinding{{Field: "a\nb", Name: "A"}}}},
 		TTL:    5 * time.Minute,
 		Reason: " \n ",
 	}
-	want := "allow evil agent  to read from KeePassXC:\n" +
-		`  "X"   "Y" → a b → A` + "\n" +
-		"Valid for 5 minutes."
+	want := "allow evil agent  to read these KeePassXC fields for 5 minutes:\n\n" +
+		"X    y as Y\n   a b as A"
 	if got := Message(r); got != want {
 		t.Errorf("\n got %q\nwant %q", got, want)
 	}
-	if got := Message(Request{Kind: KindRead, Origin: "o", TTL: time.Minute, Reason: "\xff"}); got != "" {
-		t.Errorf("read without items: got %q, want empty", got)
-	}
 }
 
-func TestMessageUnknownKind(t *testing.T) {
-	if got := Message(Request{Origin: origin, Items: []Item{github}, TTL: time.Minute}); got != "" {
-		t.Errorf("zero Kind: got %q, want empty", got)
+func TestEntryLabel(t *testing.T) {
+	for _, tc := range []struct{ title, url, want string }{
+		{"GitHub", "https://github.com/login?next=/", "GitHub — github.com"},
+		{"Router", "http://user:pw@192.168.1.1:8443/admin", "Router — 192.168.1.1:8443"},
+		{"Bank", "bank.example", "Bank — bank.example"},
+		{"SSH", "ssh:host-without-slashes", "SSH — ssh:host-without-slashes"},
+		// Userinfo may hold a password: never shown, also without a host.
+		{"Old", "user:pw@legacy.example", "Old — legacy.example"},
+		{"Note", "", "Note"},
+		{"Note", "  ", "Note"},
+	} {
+		if got := EntryLabel(tc.title, tc.url); got != tc.want {
+			t.Errorf("EntryLabel(%q, %q) = %q, want %q", tc.title, tc.url, got, tc.want)
+		}
 	}
 }

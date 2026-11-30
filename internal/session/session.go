@@ -117,16 +117,19 @@ func procName(p Proc) string {
 }
 
 // Origin describes where a request comes from, for approval prompts:
-// "Claude Code in T3 Code · ~/git/shop". Agent, process name and cwd are
+// "Claude Code (T3 Code, ~/git/shop)", "Claude Code (~/git/shop)", or
+// "unknown agent zsh (pid 42, ~/git/shop)". Agent, process name and cwd are
 // controlled by the agent, so every non-graphic rune (control, format, line
 // and paragraph separators) is replaced to keep it on one prompt line.
 func (s Session) Origin(cwd string) string {
 	out := s.Agent
+	var details []string
 	if out == "" {
-		out = fmt.Sprintf("Unknown agent (%s, pid %d)", s.Name, s.PID)
+		out = strings.TrimSpace("unknown agent " + s.Name)
+		details = append(details, fmt.Sprintf("pid %d", s.PID))
 	}
 	if s.HostApp != "" {
-		out += " in " + s.HostApp
+		details = append(details, s.HostApp)
 	}
 	if cwd != "" {
 		if home, err := os.UserHomeDir(); err == nil && home != "" {
@@ -136,7 +139,10 @@ func (s Session) Origin(cwd string) string {
 				cwd = "~/" + rest
 			}
 		}
-		out += " · " + cwd
+		details = append(details, cwd)
+	}
+	if len(details) > 0 {
+		out += " (" + strings.Join(details, ", ") + ")"
 	}
 	return strings.Map(func(r rune) rune {
 		if !unicode.IsGraphic(r) && r != ' ' {

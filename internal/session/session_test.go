@@ -23,16 +23,19 @@ func TestOrigin(t *testing.T) {
 		cwd  string
 		want string
 	}{
-		{Session{PID: 7, Agent: "Claude Code", HostApp: "T3 Code", Name: "claude"}, cwd, "Claude Code in T3 Code · ~/git/shop"},
-		{Session{PID: 7, Agent: "Codex", Name: "codex"}, cwd, "Codex · ~/git/shop"},
-		{Session{PID: 42, Name: "zsh", HostApp: "Ghostty"}, "/tmp/x", "Unknown agent (zsh, pid 42) in Ghostty · /tmp/x"},
-		{Session{PID: 42, Name: "zsh"}, home, "Unknown agent (zsh, pid 42) · ~"},
-		{Session{PID: 7, Agent: "Codex"}, home + "other", "Codex · " + home + "other"},
+		{Session{PID: 7, Agent: "Claude Code", HostApp: "T3 Code", Name: "claude"}, cwd, "Claude Code (T3 Code, ~/git/shop)"},
+		{Session{PID: 7, Agent: "Codex", Name: "codex"}, cwd, "Codex (~/git/shop)"},
+		{Session{PID: 42, Name: "zsh", HostApp: "Ghostty"}, "/tmp/x", "unknown agent zsh (pid 42, Ghostty, /tmp/x)"},
+		{Session{PID: 42, Name: "zsh"}, cwd, "unknown agent zsh (pid 42, ~/git/shop)"},
+		{Session{PID: 42, Name: "zsh"}, home, "unknown agent zsh (pid 42, ~)"},
+		{Session{PID: 42}, "", "unknown agent (pid 42)"},
+		{Session{PID: 7, Agent: "Codex"}, home + "other", "Codex (" + home + "other)"},
+		{Session{PID: 7, Agent: "Codex", HostApp: "Ghostty"}, "", "Codex (Ghostty)"},
 		{Session{PID: 7, Agent: "Codex"}, "", "Codex"},
 		// Process names and directories are chosen by the agent: control and
 		// bidi characters must not reach the approval prompt.
-		{Session{PID: 9, Agent: "Codex"}, "/tmp/x\u2028\u2029y", "Codex · /tmp/x??y"},
-		{Session{PID: 9, Name: "a\nb\u202e"}, "/tmp/x\n  \"GitHub\"", "Unknown agent (a?b?, pid 9) · /tmp/x?  \"GitHub\""},
+		{Session{PID: 9, Agent: "Codex"}, "/tmp/x\u2028\u2029y", "Codex (/tmp/x??y)"},
+		{Session{PID: 9, Name: "a\nb\u202e"}, "/tmp/x\n  \"GitHub\"", "unknown agent a?b? (pid 9, /tmp/x?  \"GitHub\")"},
 	}
 	for _, c := range cases {
 		if got := c.s.Origin(c.cwd); got != c.want {

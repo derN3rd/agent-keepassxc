@@ -3,6 +3,7 @@ package approve
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -70,24 +71,43 @@ func render(r Request) string {
 	}
 
 	var b strings.Builder
-	b.WriteString("allow " + origin + " to read from KeePassXC:")
+	b.WriteString("allow " + origin + " to read these KeePassXC fields for " + duration(r.TTL) + ":\n")
 	for _, it := range r.Items {
-		b.WriteString("\n  " + capped(it.Label, maxLabel) + " → ")
-		for i, f := range it.Fields {
-			if i > 0 {
-				b.WriteString(", ")
-			}
-			b.WriteString(capped(f.Field, maxField) + " → " + capped(f.Name, maxName))
+		b.WriteString("\n" + capped(it.Label, maxLabel))
+		for _, f := range it.Fields {
+			b.WriteString("\n   " + capped(f.Field, maxField) + " as " + capped(f.Name, maxName))
 		}
 	}
-	b.WriteString("\nValid for " + duration(r.TTL) + ".")
 	if r.TOTP {
 		b.WriteString("\nTOTP codes expire after about 30 seconds.")
 	}
-	if reason := capped(strings.TrimSpace(clean(r.Reason)), maxReason); reason != "" {
-		b.WriteString("\nAgent's stated reason (unverified): \"" + reason + "\"")
+	// macOS ends the prompt with a period; drop one to avoid "..".
+	reason := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(clean(r.Reason)), "."))
+	if reason = capped(reason, maxReason); reason != "" {
+		b.WriteString("\n\nReason given by the agent (unverified): " + reason)
 	}
 	return b.String()
+}
+
+// EntryLabel builds Item.Label for an entry referenced by UUID:
+// "{title} — {host}". It shows the URL's host only, the whole URL if it has
+// no host, and just the title if there is no URL. Userinfo (which may hold a
+// password) is never shown.
+func EntryLabel(title, rawURL string) string {
+	title, rawURL = strings.TrimSpace(title), strings.TrimSpace(rawURL)
+	if rawURL == "" {
+		return title
+	}
+	where := rawURL
+	if u, err := url.Parse(rawURL); err == nil && u.Host != "" {
+		where = u.Host
+	} else if i := strings.LastIndex(where, "@"); i >= 0 {
+		where = where[i+1:]
+	}
+	if title == "" {
+		return where
+	}
+	return title + " — " + where
 }
 
 // duration renders whole minutes as "N minutes" and anything else as a Go

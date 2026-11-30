@@ -26,14 +26,18 @@ type FieldBinding struct {
 
 // Item is one entry in a read request.
 type Item struct {
-	Label  string // `"GitHub" (https://github.com)` or an entry path
+	// Label names the entry. For a UUID reference it is EntryLabel(title,
+	// url): "GitHub — github.com" (URL host only; the whole URL if it has no
+	// host; just the title if there is no URL). For a path reference it is
+	// the path, e.g. "Internet/GitHub".
+	Label  string
 	Fields []FieldBinding
 }
 
 // Request describes what the user approves. It never holds secret values.
 type Request struct {
 	Kind   Kind
-	Origin string // the agent, e.g. "Claude Code in T3 Code · ~/git/shop"
+	Origin string // the agent, e.g. "Claude Code (T3 Code, ~/git/shop)"
 	Items  []Item // KindRead only
 	TTL    time.Duration
 	TOTP   bool   // a TOTP code is requested
