@@ -98,10 +98,14 @@ func TestCheckEntriesDisabledHint(t *testing.T) {
 	d := testDeps(t, srv, store)
 	run(d, "db", "add")
 	srv.EntriesDisabled = true
-	code, out, _ := run(d, "check")
-	want := `enable "Allow limited access to all entries in connected databases" in KeePassXC → Settings → Browser Integration → Advanced`
-	if code != 1 || !strings.Contains(out, want) || !strings.Contains(out, "Always allow access") {
-		t.Fatalf("code %d out %q", code, out)
+	_, out, _ := run(d, "check")
+	want := `! search is off (optional): to use 'akpxc search', enable "Allow limited access to all entries in connected databases" in KeePassXC → Settings → Browser Integration → Advanced.`
+	if !strings.Contains(out, want) || !strings.Contains(out, "Always allow access") || strings.Contains(out, "✗ search") {
+		t.Fatalf("out %q", out)
+	}
+	d.Launchctl = func(args ...string) ([]byte, error) { return []byte("state = running\n\tpid = 7\n"), nil }
+	if code, _, _ := run(d, "check"); code != 0 {
+		t.Fatalf("search off must not fail check: code %d", code)
 	}
 }
 

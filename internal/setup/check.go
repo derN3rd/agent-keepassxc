@@ -64,7 +64,14 @@ func check(stdout io.Writer, d Deps) int {
 		case err == nil:
 			line(true, fmt.Sprintf("active database connected as %q", a.Name), "")
 			_, err = c.DatabaseEntries(ctx, assocs)
-			line(err == nil, "search allowed", entriesHint(err))
+			switch {
+			case err == nil:
+				line(true, "search enabled (entry titles and URLs are listable by connected clients)", "")
+			case errors.Is(err, kpxc.ErrEntriesDisabled):
+				fmt.Fprintln(stdout, `! search is off (optional): to use 'akpxc search', enable "Allow limited access to all entries in connected databases" in KeePassXC → Settings → Browser Integration → Advanced. It lets connected clients list entry titles and URLs without asking.`)
+			default:
+				line(false, "search check failed: "+err.Error(), "run 'akpxc setup check' again")
+			}
 		case errors.Is(err, kpxc.ErrLocked):
 			line(false, "database locked", "unlock KeePassXC")
 		case loadErr != nil: // already reported
@@ -86,11 +93,4 @@ func check(stdout io.Writer, d Deps) int {
 		return 1
 	}
 	return 0
-}
-
-func entriesHint(err error) string {
-	if errors.Is(err, kpxc.ErrEntriesDisabled) {
-		return `enable "Allow limited access to all entries in connected databases" in KeePassXC → Settings → Browser Integration → Advanced`
-	}
-	return fmt.Sprintf("%v; run 'akpxc setup check' again", err)
 }

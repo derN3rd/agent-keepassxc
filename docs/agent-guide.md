@@ -39,7 +39,7 @@ akpxc unenv --all
 | Command | What it does |
 |---|---|
 | `akpxc` / `akpxc help` | Prints this guide |
-| `akpxc search <query> [--json]` | Searches entry titles and URLs. Prints `uuid  title  host` (tab-separated; JSON keys `uuid`, `title`, `url`). Only the URL's host is shown, and nothing if the URL contains `@`. Needs a 5-minute grant per session (the first search asks the user) |
+| `akpxc search <query> [--json]` | Searches entry titles and URLs. Prints `uuid  title  host` (tab-separated; JSON keys `uuid`, `title`, `url`). Only the URL's host is shown, and nothing if the URL contains `@`. Needs a 5-minute grant per session (the first search asks the user) | If search is off (exit 4, "searching is disabled…"), ask the user for the entry path (`/Group/Title`) and use it with `akpxc env` instead |
 | `akpxc env NAME=REF:FIELD ... [--ttl 5m] [--reason TEXT]` | Requests fields and binds them to names. `REF` = UUID from search, or path `/Group/Title`. `FIELD` = `username`, `password`, `totp`, or a custom field name such as `'Recovery Code'` |
 | `akpxc env` | Lists active names: `NAME  field  expires in 4m12s` (never values) |
 | `akpxc <program> [args...]` | Runs the program with all active secrets as env vars, replaces `{{NAME}}` in arguments, and redacts output |

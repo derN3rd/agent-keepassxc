@@ -169,6 +169,7 @@ Prints the agent guide (`docs/agent-guide.md`, embedded into the binary with `go
 ### 6.2 `akpxc search <query> [--json]`
 
 - First call in a session triggers an approval prompt: "*allow Claude Code (T3 Code, ~/git/shop) to search entry titles and URLs in KeePassXC for 5 minutes.*" (macOS prepends "akpxc is trying to ", §7.2) After approval, searches are free for 5 minutes. After expiry, the next search prompts again.
+- Search is optional: it needs KeePassXC's "Allow limited access to all entries in connected databases" setting; without it, agents use entry paths (§6.3).
 - Fetches `get-database-entries`, filters locally (case-insensitive substring on title and URL), prints `uuid`, `title`, `url` (tab-separated, or JSON with `--json`).
 
 **Why a grant instead of a prompt per search:** search results contain no secrets, and agents often refine queries. A prompt per search would train users to approve blindly, which hurts security more than a short grant.
@@ -247,7 +248,7 @@ Every byte covered by any match is redacted. Overlapping matches, also chains of
 - `setup`: one command that does everything. It is idempotent and guides the user step by step:
   1. installs or updates the daemon service (§5.1.1);
   2. connects to the **currently active database** with `associate` (KeePassXC asks the user to name the connection); skipped if the active database is already connected;
-  3. checks the KeePassXC version (≥ 2.8.0), that browser integration is enabled, that the socket is reachable, that "Allow limited access to all entries in connected databases" is on, and prints a reminder to keep "Always allow access" off (the protocol cannot report it). It runs after the connection step so it reflects the new connection;
+  3. checks the KeePassXC version (≥ 2.8.0), that browser integration is enabled, that the socket is reachable, whether "Allow limited access to all entries in connected databases" is on (optional: only `akpxc search` needs it; if off, `check` prints a warning, not a failure), and prints a reminder to keep "Always allow access" off (the protocol cannot report it). It runs after the connection step so it reflects the new connection;
   4. prints the socket path to allow in sandboxed agents.
 
   **Subcommands** for managing parts on their own. `setup` without a subcommand runs all steps.
@@ -458,6 +459,7 @@ Homepage: static site on GitHub Pages from `site/`, no framework. Pages: landing
 | D24 | Daemon checks the peer's uid, rejects peers started after accept (PID reuse), and releases secrets only to its own executable | Other users get no answer; a reused PID cannot borrow a session; only `akpxc` run mode receives values (§5.2, §8.4) |
 | D25 | One daemon per user via `flock` on `daemon.lock` next to the socket; only the lock holder removes a stale socket | Two daemons starting together (fallback race) cannot unlink each other's socket (§5.1.1) |
 | D26 | `setup` runs `db add` before `check` | The final check then reflects the new connection (§6.7) |
+| D27 | Search setting is optional; setup reports it as a warning, not a failure | It exposes entry metadata to any connected client; paths work without it (§6.2, §6.7) |
 
 ## 13. Open items and future work
 
