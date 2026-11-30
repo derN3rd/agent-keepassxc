@@ -72,8 +72,9 @@ func Patterns(secrets []Secret) []Pattern {
 		_ = enc.Encode(str)
 		add(s.Name, b.Bytes()[1:b.Len()-2]) // strip the quotes and newline
 		h := hex.AppendEncode(nil, v)
+		upper := bytes.ToUpper(h) // before add, which zeroes h if it is a duplicate
 		add(s.Name, h)
-		add(s.Name, bytes.ToUpper(h))
+		add(s.Name, upper)
 	}
 	for i, a := range active {
 		for j, b := range active {
@@ -92,8 +93,8 @@ func Patterns(secrets []Secret) []Pattern {
 
 // longRegion is how long a run of overlapping matches may grow before its
 // marker is written early, so a stream like "aaaa…" with a secret "aa"
-// cannot make the writer buffer without bound.
-const longRegion = 4096
+// cannot make the writer buffer without bound. A var so tests can shrink it.
+var longRegion = 4096
 
 var errClosed = errors.New("redact: write after Close")
 

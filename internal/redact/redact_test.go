@@ -6,7 +6,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -81,13 +83,35 @@ func TestPatterns(t *testing.T) {
 func TestPatternsJSONWithoutHTMLEscaping(t *testing.T) {
 	// Go escapes <>& by default; most other JSON encoders do not.
 	got := Patterns([]Secret{sec("P", `a&b<c>"d`)})
-	for _, w := range []string{`a&b<c>\"d`, `a&b<c>\"d`} {
+	bs := "\\" // written this way so no tool rewrites the escapes
+	goEscaped := "a" + bs + "u0026b" + bs + "u003cc" + bs + "u003e" + bs + `"d`
+	for _, w := range []string{goEscaped, "a&b<c>" + bs + `"d`} {
 		found := false
 		for _, p := range got {
 			found = found || string(p.Bytes) == w
 		}
 		if !found {
 			t.Errorf("JSON variant %q missing", w)
+		}
+	}
+}
+
+func TestPatternsUpperHexOfDuplicate(t *testing.T) {
+	// B's lower hex "6a6b" duplicates A's raw value; its upper hex must survive.
+	got := Patterns([]Secret{sec("A", "6a6b"), sec("B", "jk")})
+	found := false
+	for _, p := range got {
+		found = found || (p.Name == "B" && string(p.Bytes) == "6A6B")
+	}
+	if !found {
+		t.Error("upper hex of B missing")
+	}
+}
+
+func TestPatternsIdenticalSecretsHaveNoZeroPattern(t *testing.T) {
+	for i, p := range Patterns([]Secret{sec("A", "same"), sec("B", "same")}) {
+		if len(bytes.Trim(p.Bytes, "\x00")) == 0 {
+			t.Errorf("pattern %d (%s) is all zero bytes", i, p.Name)
 		}
 	}
 }
@@ -181,40 +205,96 @@ func TestDstErrorIsReturned(t *testing.T) {
 	}
 }
 
-// leaks reports the name of a pattern found in out outside redaction markers.
-// Markers are cut out first: a marker such as [REDACTED:P] legitimately
-// contains short secrets like "E", and bytes either side of a marker were
-// never contiguous in the input.
-func leaks(out []byte, pats []Pattern) (string, bool) {
-	segs := [][]byte{out}
+// region is a run of overlapping matches in the oracle.
+type span struct {
+	start, end, best int
+	name             string
+}
+
+// oracle computes what Writer must produce, without Writer's code: every
+// occurrence of every pattern in the whole input, found byte by byte,
+// overlapping ones merged into one region named after its longest match
+// (leftmost on ties). Adjacent occurrences stay separate regions.
+func oracle(in []byte, pats []Pattern) []span {
+	var ms []span
 	for _, p := range pats {
-		marker := []byte("[REDACTED:" + p.Name + "]")
-		var next [][]byte
-		for _, s := range segs {
-			next = append(next, bytes.Split(s, marker)...)
-		}
-		segs = next
-	}
-	for _, s := range segs {
-		for _, p := range pats {
-			if bytes.Contains(s, p.Bytes) {
-				return p.Name, true
+		for i := 0; i+len(p.Bytes) <= len(in); i++ {
+			if bytes.Equal(in[i:i+len(p.Bytes)], p.Bytes) {
+				ms = append(ms, span{i, i + len(p.Bytes), len(p.Bytes), p.Name})
 			}
 		}
 	}
-	return "", false
+	slices.SortFunc(ms, func(a, b span) int { return a.start - b.start })
+	var rs []span
+	for _, m := range ms {
+		if n := len(rs); n > 0 && m.start < rs[n-1].end {
+			if m.best > rs[n-1].best {
+				rs[n-1].best, rs[n-1].name = m.best, m.name
+			}
+			rs[n-1].end = max(rs[n-1].end, m.end)
+			continue
+		}
+		rs = append(rs, m)
+	}
+	return rs
+}
+
+// mismatch checks out against the oracle's regions: every byte outside a
+// region appears verbatim, in order, and each region is exactly one marker in
+// its place. So no covered byte can reach out in plain text, not even one.
+// With names false any marker name is accepted (early markers for long chains
+// carry the name known at that time). It returns "" or a description that
+// holds only positions, never secret bytes.
+func mismatch(in, out []byte, regions []span, pats []Pattern, names bool) string {
+	o, pos := 0, 0
+	take := func(b []byte) bool {
+		if !bytes.HasPrefix(out[o:], b) {
+			return false
+		}
+		o += len(b)
+		return true
+	}
+	for i, r := range regions {
+		if !take(in[pos:r.start]) {
+			return fmt.Sprintf("plain bytes [%d,%d) before region %d differ", pos, r.start, i)
+		}
+		marked := false
+		for _, p := range pats {
+			if (!names || p.Name == r.name) && take([]byte("[REDACTED:"+p.Name+"]")) {
+				marked = true
+				break
+			}
+		}
+		if !marked {
+			return fmt.Sprintf("region %d [%d,%d) is not exactly one marker", i, r.start, r.end)
+		}
+		pos = r.end
+	}
+	if !take(in[pos:]) || o != len(out) {
+		return fmt.Sprintf("plain bytes [%d,%d) after the last region differ", pos, len(in))
+	}
+	return ""
 }
 
 func FuzzEveryByteBoundary(f *testing.F) {
-	f.Add([]byte("alice"), []byte("hunter22"), []byte("user=alice pass=hunter22 done"), uint8(0), uint16(5))
-	f.Add([]byte("ab"), []byte("bcdef"), []byte("xxabcdefyy"), uint8(3), uint16(0))
-	f.Add([]byte("bob"), []byte("bobsecret"), []byte("bobsecret bob"), uint8(7), uint16(13))
-	f.Add([]byte("aa"), []byte("a:"), []byte("aaaa:aaa"), uint8(1), uint16(2))
-	f.Add([]byte("alice"), []byte("pw"), []byte("Authorization: Basic \n"), uint8(25), uint16(21))
-	f.Add([]byte("x"), []byte("s3cr:t/x"), []byte("{\"k\":\"\"}"), uint8(9), uint16(6))
-	f.Fuzz(func(t *testing.T, user, pass, data []byte, pick uint8, at uint16) {
+	f.Add([]byte("alice"), []byte("hunter22"), []byte("user=alice pass=hunter22 done"), uint8(0), uint16(5), uint8(0))
+	f.Add([]byte("ab"), []byte("bcdef"), []byte("xxabcdefyy"), uint8(3), uint16(0), uint8(0))
+	f.Add([]byte("bob"), []byte("bobsecret"), []byte("bobsecret bob"), uint8(7), uint16(13), uint8(0))
+	f.Add([]byte("aa"), []byte("a:"), []byte("aaaa:aaa"), uint8(1), uint16(2), uint8(3))
+	f.Add([]byte("alice"), []byte("pw"), []byte("Authorization: Basic \n"), uint8(25), uint16(21), uint8(0))
+	f.Add([]byte("x"), []byte("s3cr:t/x"), []byte("{\"k\":\"\"}"), uint8(9), uint16(6), uint8(0))
+	f.Add([]byte("aa"), []byte("a"), bytes.Repeat([]byte("a"), 200), uint8(0), uint16(50), uint8(1))
+	f.Add([]byte("abab"), []byte("bab"), []byte("x"+strings.Repeat("ab", 60)+"y"), uint8(0), uint16(1), uint8(5))
+	f.Fuzz(func(t *testing.T, user, pass, data []byte, pick uint8, at uint16, small uint8) {
 		if len(user) > 32 || len(pass) > 32 || len(data) > 256 {
 			t.Skip()
+		}
+		names := true
+		if small%2 == 1 {
+			// Shrink longRegion so overlap chains take the early-marker path.
+			defer func(old int) { longRegion = old }(longRegion)
+			longRegion = int(small/2) % 16
+			names = false
 		}
 		secrets := []Secret{{Name: "U", Value: user}, {Name: "P", Value: pass}}
 		pats := Patterns(secrets)
@@ -224,22 +304,22 @@ func FuzzEveryByteBoundary(f *testing.F) {
 		// Embed one variant so every input contains something to redact.
 		k := int(at) % (len(data) + 1)
 		in := append(append(append([]byte{}, data[:k]...), pats[int(pick)%len(pats)].Bytes...), data[k:]...)
+		regions := oracle(in, pats)
 
-		whole := redactChunks(t, secrets, in)
-		if name, ok := leaks(whole, pats); ok {
-			t.Fatalf("variant of %s leaked from a single write", name)
+		if m := mismatch(in, redactChunks(t, secrets, in), regions, pats, names); m != "" {
+			t.Fatalf("single write: %s", m)
 		}
 		for i := 0; i <= len(in); i++ {
-			if got := redactChunks(t, secrets, in[:i], in[i:]); !bytes.Equal(got, whole) {
-				t.Fatalf("split at %d: output differs from a single write", i)
+			if m := mismatch(in, redactChunks(t, secrets, in[:i], in[i:]), regions, pats, names); m != "" {
+				t.Fatalf("split at %d: %s", i, m)
 			}
 		}
 		var bytewise [][]byte
 		for i := range in {
 			bytewise = append(bytewise, in[i:i+1])
 		}
-		if got := redactChunks(t, secrets, bytewise...); !bytes.Equal(got, whole) {
-			t.Fatal("byte-by-byte writes differ from a single write")
+		if m := mismatch(in, redactChunks(t, secrets, bytewise...), regions, pats, names); m != "" {
+			t.Fatalf("byte-by-byte writes: %s", m)
 		}
 	})
 }
