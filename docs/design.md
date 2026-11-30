@@ -168,7 +168,7 @@ Prints the agent guide (`docs/agent-guide.md`, embedded into the binary with `go
 
 ### 6.2 `akpxc search <query> [--json]`
 
-- First call in a session triggers an approval prompt: "*allow Claude Code (T3 Code, ~/git/shop) to search entry titles and URLs in KeePassXC for 5 minutes.*" (macOS prepends "akpxc is trying to ", §7.2) After approval, searches are free for 5 minutes. After expiry, the next search prompts again.
+- First call in a session triggers an approval prompt: "*allow Claude Code (T3 Code, ~/git/shop) to search entry titles and URLs in KeePassXC for 5 minutes*" (macOS prepends "akpxc is trying to " and appends the final period, §7.2) After approval, searches are free for 5 minutes. After expiry, the next search prompts again.
 - Search is optional: it needs KeePassXC's "Allow limited access to all entries in connected databases" setting; without it, agents use entry paths (§6.3).
 - Fetches `get-database-entries`, filters locally (case-insensitive substring on title and URL), prints `uuid`, `title`, `url` (tab-separated, or JSON with `--json`).
 

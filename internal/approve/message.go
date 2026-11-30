@@ -87,7 +87,7 @@ func Message(r Request) string {
 func render(r Request) string {
 	origin := capped(r.Origin, maxOrigin)
 	if r.Kind == KindSearch {
-		return "allow " + origin + " to search entry titles and URLs in KeePassXC for " + duration(r.TTL) + "."
+		return "allow " + origin + " to search entry titles and URLs in KeePassXC for " + duration(r.TTL)
 	}
 
 	var b strings.Builder
@@ -101,7 +101,7 @@ func render(r Request) string {
 	if r.TOTP {
 		b.WriteString("\nTOTP codes expire after about 30 seconds.")
 	}
-	// macOS ends the prompt with a period; drop one to avoid "..".
+	// macOS ends the prompt with a period; drop ours to avoid "..".
 	reason := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(clean(r.Reason)), "."))
 	if reason = capped(reason, maxReason); reason != "" {
 		b.WriteString("\n\nReason given by the agent (unverified): " + reason)

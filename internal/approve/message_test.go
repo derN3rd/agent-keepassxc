@@ -30,9 +30,9 @@ func TestMessageSearch(t *testing.T) {
 		ttl  time.Duration
 		want string
 	}{
-		{5 * time.Minute, "allow " + origin + " to search entry titles and URLs in KeePassXC for 5 minutes."},
-		{time.Minute, "allow " + origin + " to search entry titles and URLs in KeePassXC for 1 minute."},
-		{90 * time.Second, "allow " + origin + " to search entry titles and URLs in KeePassXC for 1m30s."},
+		{5 * time.Minute, "allow " + origin + " to search entry titles and URLs in KeePassXC for 5 minutes"},
+		{time.Minute, "allow " + origin + " to search entry titles and URLs in KeePassXC for 1 minute"},
+		{90 * time.Second, "allow " + origin + " to search entry titles and URLs in KeePassXC for 1m30s"},
 	} {
 		got := Message(Request{Kind: KindSearch, Origin: origin, TTL: tc.ttl})
 		if got != tc.want {
