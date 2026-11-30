@@ -13,6 +13,16 @@ akpxc unenv GH_TOKEN
 - Secrets live only in memory, expire after 5 minutes, and are redacted from command output.
 - Works with KeePassXC 2.8.0+ on macOS. Linux and Windows are planned.
 
+## Install (macOS)
+
+```sh
+brew tap derN3rd/akpxc https://github.com/derN3rd/agent-keepassxc
+brew install akpxc        # or: brew install --HEAD akpxc
+akpxc setup
+```
+
+From a local checkout, without GitHub: `scripts/brew-local.sh`.
+
 **Status:** macOS MVP (unreleased). See [docs/design.md](docs/design.md).
 
 - Agents: [docs/agent-guide.md](docs/agent-guide.md) (also printed by `akpxc`)

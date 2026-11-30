@@ -42,3 +42,8 @@ Run this by hand before every release.
     Expect: `RunAtLoad` is `true` and `ProcessType` is `Interactive`. Without `RunAtLoad` the job never starts.
 
 Record the result (date, macOS version, KeePassXC version, pass/fail per item) in the PR description.
+
+## Publishing
+
+1. Tag and push: `git tag v0.1.0 && git push origin v0.1.0`. The `release` workflow builds the macOS binaries, creates the GitHub release, and commits the updated `Formula/akpxc.rb` to `main`.
+2. Check: `brew update && brew upgrade akpxc` (or `brew install akpxc` after `brew tap derN3rd/akpxc https://github.com/derN3rd/agent-keepassxc`), then `akpxc version` and `akpxc setup service install`.

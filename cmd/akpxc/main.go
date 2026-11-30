@@ -11,6 +11,9 @@ import (
 	"github.com/derN3rd/agent-keepassxc/internal/setup"
 )
 
+// version is set at release build time with -ldflags "-X main.version=…".
+var version = "dev"
+
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
@@ -25,7 +28,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprint(stdout, docs.AgentGuide)
 		return 0
 	case "version", "--version":
-		fmt.Fprintln(stdout, "akpxc dev")
+		fmt.Fprintln(stdout, "akpxc", version)
 		return 0
 	}
 	if strings.HasPrefix(cmd, "-") && cmd != "--" {

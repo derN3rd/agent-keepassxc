@@ -53,7 +53,11 @@ func DefaultDeps() Deps {
 			if err != nil {
 				return "", err
 			}
-			return filepath.EvalSymlinks(p)
+			real, err := filepath.EvalSymlinks(p)
+			if err != nil {
+				return "", err
+			}
+			return stableExe(real), nil
 		},
 		Home:       home,
 		SocketPath: daemon.SocketPath,

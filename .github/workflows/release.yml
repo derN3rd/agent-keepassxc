@@ -1,0 +1,37 @@
+name: release
+# Push a tag like v0.1.0: builds the macOS binaries, publishes a GitHub
+# release, and updates Formula/akpxc.rb on main so `brew upgrade` sees it.
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go test -race ./...
+      - name: Build
+        run: scripts/build-release.sh "${GITHUB_REF_NAME#v}" dist
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/*.tar.gz --verify-tag --generate-notes
+      - name: Update Homebrew formula on main
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          base="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}"
+          scripts/formula.sh "$v" "$base" dist > /tmp/akpxc.rb
+          git fetch origin main
+          git checkout main
+          command cp -f /tmp/akpxc.rb Formula/akpxc.rb
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "chore: Homebrew formula for ${GITHUB_REF_NAME}"
+          git push origin main
