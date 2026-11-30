@@ -223,7 +223,7 @@ For every active secret value `v` the redactor matches:
 - JSON-escaped `v`
 - hex of `v` (lower and upper case)
 
-Matches are replaced with `[REDACTED:NAME]`. Matching is streaming (multi-pattern, e.g. Aho-Corasick). The redactor holds back at most `longest pattern − 1` bytes so that matches split across reads are caught, and flushes on stream end. **All** requested values are redacted, including short ones like usernames. Readability loses to safety.
+Every byte covered by any match is redacted. Overlapping matches, also chains of them, become one `[REDACTED:NAME]` marker named after the longest match in the run; adjacent matches keep separate markers. Matching is streaming. The redactor holds back the last `longest pattern − 1` bytes, plus any run of overlapping matches that reaches into them, so that matches split across reads are caught, and flushes on stream end. A run longer than 4 KiB gets its marker early so the buffer stays bounded. **All** requested values are redacted, including short ones like usernames. Readability loses to safety.
 
 **Why this list and no more:** these are the encodings that real tools print by accident (verbose HTTP clients, JSON dumps, URLs). Deliberate transformations (`rev`, `base32`, splitting) cannot be caught by any redactor. That is a threat-model limit (§8), not a bug.
 
@@ -436,6 +436,7 @@ Homepage: static site on GitHub Pages from `site/`, no framework. Pages: landing
 | D17 | Prompt shows title and URL for UUID references, not the group | The group is only known after secrets are released (§6.3) |
 | D18 | No Yes/No approval mode; Touch ID with password fallback | A button can be clicked by GUI-automation agents (§7.2) |
 | D19 | `setup` adds database connections instead of switching | The protocol supports several associations; no re-setup when switching tabs (§6.7) |
+| D20 | Redact the union of all matches, not the longest match at each position | A greedy scan leaks the tail of a secret that overlaps an earlier, shorter one (`ab` then `bcdef` in `abcdef`) (§6.6) |
 
 ## 13. Open items and future work
 
