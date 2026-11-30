@@ -641,3 +641,91 @@ func TestConcurrent(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestTooLongMessage(t *testing.T) {
+	f := setup(t, config.Defaults())
+	var many []run.Binding
+	for i := range 8 {
+		many = append(many, b(fmt.Sprintf("N%d_%s", i, strings.Repeat("Z", 60)), ghUUID, "password"))
+	}
+	_, err := f.st.Env(context.Background(), sessA, EnvRequest{Bindings: many})
+	want := fmt.Sprintf("would exceed %d characters or %d lines", approve.MaxMessageRunes, approve.MaxPromptLines)
+	if !errors.Is(err, ErrUsage) || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "--reason") {
+		t.Fatalf("err = %v, want it to contain %q", err, want)
+	}
+}
+
+// gateApprover blocks every Approve until release is closed.
+type gateApprover struct {
+	entered chan struct{}
+	release chan struct{}
+	mu      sync.Mutex
+	n       int
+}
+
+func (g *gateApprover) Approve(ctx context.Context, _ approve.Request) error {
+	g.mu.Lock()
+	g.n++
+	g.mu.Unlock()
+	g.entered <- struct{}{}
+	<-g.release
+	return nil
+}
+
+func TestSearchRechecksGrantAfterWaiting(t *testing.T) {
+	g := &gateApprover{entered: make(chan struct{}, 2), release: make(chan struct{})}
+	st := NewState(newKP(), g, config.Defaults(), nil)
+	ctx := context.Background()
+	errs := make(chan error, 2)
+	go func() { _, err := st.Search(ctx, sessA, "", ""); errs <- err }()
+	<-g.entered // first search holds the prompt slot
+	go func() { _, err := st.Search(ctx, sessA, "", ""); errs <- err }()
+	time.Sleep(50 * time.Millisecond) // second search passes its first grant check and waits for the slot
+	close(g.release)
+	for range 2 {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if g.n != 1 {
+		t.Fatalf("prompts = %d, want 1", g.n)
+	}
+}
+
+func TestRefsNormalised(t *testing.T) {
+	f := setup(t, config.Defaults())
+	req := EnvRequest{Bindings: []run.Binding{
+		b("A", strings.ToUpper(ghUUID), "password"), b("B", ghUUID, "username"),
+		b("C", "/Internet/GitHub", "password"), b("D", "Internet/GitHub", "username"),
+	}}
+	if _, err := f.st.Env(context.Background(), sessA, req); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(f.kp.loginCalls, ","); got != ghUUID+",Internet/GitHub" {
+		t.Fatalf("Logins calls = %s", got)
+	}
+	if items := f.ap.Got[0].Items; len(items) != 2 || len(items[0].Fields) != 2 || len(items[1].Fields) != 2 || items[1].Label != "Internet/GitHub" {
+		t.Fatalf("items = %+v", items)
+	}
+	// A path of only slashes is empty.
+	if _, err := f.st.Env(context.Background(), sessA, EnvRequest{Bindings: []run.Binding{b("E", "//", "password")}}); !errors.Is(err, ErrUsage) {
+		t.Fatalf("err = %v, want ErrUsage", err)
+	}
+}
+
+func TestGrantExpiry(t *testing.T) {
+	f := setup(t, config.Defaults())
+	if !f.st.GrantExpiry(sessA).IsZero() {
+		t.Fatal("grant before search")
+	}
+	if _, err := f.st.Search(context.Background(), sessA, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := f.st.GrantExpiry(sessA), f.clk.now().Add(5*time.Minute); !got.Equal(want) {
+		t.Fatalf("GrantExpiry = %v, want %v", got, want)
+	}
+	f.clk.add(5 * time.Minute)
+	if !f.st.GrantExpiry(sessA).IsZero() {
+		t.Fatal("grant after expiry")
+	}
+}
