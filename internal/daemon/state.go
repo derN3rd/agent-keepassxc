@@ -126,8 +126,8 @@ func (st *State) approve(ctx context.Context, r approve.Request, done func() boo
 	return false, st.ap.Approve(ctx, r)
 }
 
-// Search returns entries whose title or URL contains query (case-insensitive;
-// "" matches all). Without a live search grant it asks for approval first.
+// Search returns entries whose title or URL host contains query
+// (case-insensitive; "" matches all), with the URL cut to its host. Without a live search grant it asks for approval first.
 // It lists the entries before the prompt, so a locked KeePassXC or one with
 // searching disabled fails without a prompt (D29); the list is returned
 // only after approval.
@@ -151,9 +151,12 @@ func (st *State) Search(ctx context.Context, s session.Session, cwd, query strin
 			st.mu.Unlock()
 		}
 	}
+	// Only the host leaves the daemon or is matched: a URL may carry a
+	// username or password, which a query could otherwise probe.
 	q := strings.ToLower(query)
 	out := metas[:0]
 	for _, m := range metas {
+		m.URL = approve.SafeURL(m.URL)
 		if strings.Contains(strings.ToLower(m.Title), q) || strings.Contains(strings.ToLower(m.URL), q) {
 			out = append(out, m)
 		}

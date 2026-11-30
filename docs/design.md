@@ -173,7 +173,7 @@ Prints the agent guide (`docs/agent-guide.md`, embedded into the binary with `go
 - First call in a session triggers an approval prompt: "*allow Claude Code (T3 Code, ~/git/shop) to search entry titles and URLs in KeePassXC for 5 minutes*" (macOS prepends "akpxc is trying to " and appends the final period, §7.2) After approval, searches are free for 5 minutes. After expiry, the next search prompts again.
 - Search is optional: it needs KeePassXC's "Allow limited access to all entries in connected databases" setting; without it, agents use entry paths (§6.3).
 - Fetches `get-database-entries` **before** the prompt, so a locked or closed KeePassXC, or one with searching disabled, fails at once without a prompt (D29). The list is filtered and returned only after approval and dropped if the user denies.
-- Filters locally (case-insensitive substring on title and URL), prints `uuid`, `title`, `url` (tab-separated, or JSON with `--json`).
+- Filters locally (case-insensitive substring on title and URL host), prints `uuid`, `title`, `url` (tab-separated, or JSON with `--json`). The daemon cuts every URL to its host before matching and before answering, and drops it if it contains `@`: a URL may carry a username or password, which a query could otherwise probe character by character.
 
 **Why a grant instead of a prompt per search:** search results contain no secrets, and agents often refine queries. A prompt per search would train users to approve blindly, which hurts security more than a short grant.
 

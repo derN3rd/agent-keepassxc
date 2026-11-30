@@ -866,3 +866,26 @@ func TestNotReadyNoPrompt(t *testing.T) {
 		t.Fatalf("env with search disabled: err = %v, ready calls %d", err, f.kp.readyCalls)
 	}
 }
+
+// Search results carry only the URL's host, and the query matches only the
+// host: a URL with userinfo must not answer substring probes (minor 1).
+func TestSearchSafeURL(t *testing.T) {
+	f := setup(t, config.Defaults())
+	f.kp.metas = append(f.kp.metas, kpxc.EntryMeta{UUID: "22222222222222222222222222222222", Title: "Router", URL: "https://admin:hunter2@router.example/x"})
+	got, err := f.st.Search(context.Background(), sessA, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var urls []string
+	for _, m := range got {
+		urls = append(urls, m.URL)
+	}
+	if strings.Join(urls, "|") != "github.com|console.aws.amazon.com|bank.example|" {
+		t.Fatalf("urls = %q", urls)
+	}
+	for _, q := range []string{"hunter2", "admin:", "/login"} {
+		if got, err := f.st.Search(context.Background(), sessA, "", q); err != nil || len(got) != 0 {
+			t.Fatalf("query %q matched %d entries, %v", q, len(got), err)
+		}
+	}
+}
