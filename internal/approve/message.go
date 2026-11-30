@@ -11,10 +11,17 @@ import (
 	"unicode/utf8"
 )
 
-// MaxMessageRunes is the longest prompt text Validate accepts. macOS cuts
-// the prompt after about 22 lines (~470 characters), hiding items, the TTL,
-// and the reason (design §7.2).
-const MaxMessageRunes = 400
+// macOS cuts the prompt after about 22 wrapped lines (~470 characters),
+// hiding items, the TTL, and the reason (design §7.2). Validate rejects text
+// longer than MaxMessageRunes or estimated to wrap to more than
+// MaxPromptLines lines.
+const (
+	MaxMessageRunes = 400
+	MaxPromptLines  = 20
+
+	macPrefix    = "akpxc is trying to " // macOS prepends this to the first line
+	runesPerLine = 26                    // conservative; measured ~28–30
+)
 
 // Per-part caps, applied before the length check. Longer text is cut with "…".
 const (
@@ -48,10 +55,23 @@ func Validate(r Request) error {
 			return fmt.Errorf("approve: entry %d has no fields", i+1)
 		}
 	}
-	if n := utf8.RuneCountInString(render(r)); n > MaxMessageRunes {
+	text := render(r)
+	if n := utf8.RuneCountInString(text); n > MaxMessageRunes {
 		return fmt.Errorf("%w: %d characters, limit %d", ErrTooLong, n, MaxMessageRunes)
 	}
+	if n := wrappedLines(macPrefix + text); n > MaxPromptLines {
+		return fmt.Errorf("%w: about %d lines, limit %d", ErrTooLong, n, MaxPromptLines)
+	}
 	return nil
+}
+
+// wrappedLines estimates how many lines macOS needs to show text.
+func wrappedLines(text string) int {
+	n := 0
+	for _, line := range strings.Split(text, "\n") {
+		n += max(1, (utf8.RuneCountInString(line)+runesPerLine-1)/runesPerLine)
+	}
+	return n
 }
 
 // Message returns the prompt text for r, written to follow macOS's
@@ -90,24 +110,41 @@ func render(r Request) string {
 }
 
 // EntryLabel builds Item.Label for an entry referenced by UUID:
-// "{title} — {host}". It shows the URL's host only, the whole URL if it has
-// no host, and just the title if there is no URL. Userinfo (which may hold a
-// password) is never shown.
+// "{title} — {SafeURL(url)}", or just the title if there is no URL.
 func EntryLabel(title, rawURL string) string {
-	title, rawURL = strings.TrimSpace(title), strings.TrimSpace(rawURL)
-	if rawURL == "" {
+	title, where := strings.TrimSpace(title), SafeURL(rawURL)
+	switch {
+	case where == "":
 		return title
-	}
-	where := rawURL
-	if u, err := url.Parse(rawURL); err == nil && u.Host != "" {
-		where = u.Host
-	} else if i := strings.LastIndex(where, "@"); i >= 0 {
-		where = where[i+1:]
-	}
-	if title == "" {
+	case title == "":
 		return where
 	}
 	return title + " — " + where
+}
+
+// SafeURL returns a URL's host (with port), or, if it has none, the URL
+// without query and fragment. Userinfo, which may hold a password, is never
+// returned: everything up to the last "@" is dropped before parsing, because
+// Go's parser ends the authority at the first "/", "?" or "#" and would leave
+// password fragments ("http://admin:1234#5@router") in the host.
+// ponytail: an "@" in a path ("https://medium.com/@me") is also treated as
+// userinfo, so such URLs show the wrong host; never a credential.
+func SafeURL(rawURL string) string {
+	s := strings.TrimSpace(rawURL)
+	if at := strings.LastIndex(s, "@"); at >= 0 {
+		scheme := ""
+		if i := strings.Index(s, "://"); i >= 0 && i < at {
+			scheme = s[:i+3]
+		}
+		s = scheme + s[at+1:]
+	}
+	if u, err := url.Parse(s); err == nil && u.Host != "" {
+		return u.Host
+	}
+	if i := strings.IndexAny(s, "?#"); i >= 0 {
+		s = s[:i]
+	}
+	return s
 }
 
 // duration renders whole minutes as "N minutes" and anything else as a Go

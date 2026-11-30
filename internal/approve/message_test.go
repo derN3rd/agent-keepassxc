@@ -2,9 +2,11 @@ package approve
 
 import (
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 const origin = "Claude Code (T3 Code, ~/git/shop)"
@@ -181,11 +183,60 @@ func TestEntryLabel(t *testing.T) {
 		{"SSH", "ssh:host-without-slashes", "SSH — ssh:host-without-slashes"},
 		// Userinfo may hold a password: never shown, also without a host.
 		{"Old", "user:pw@legacy.example", "Old — legacy.example"},
+		{"Mail", "mailto:me:pw@mail.example?subject=x#y", "Mail — mail.example"},
+		{"Opaque", "x-app:thing?token=abc#frag", "Opaque — x-app:thing"},
+		// Go's parser ends the authority at the first / ? #, which would
+		// leave password fragments in the host.
+		{"Router", "http://admin:1234#5@router", "Router — router"},
+		{"Host", "http://user:12/34@host.example", "Host — host.example"},
 		{"Note", "", "Note"},
 		{"Note", "  ", "Note"},
 	} {
 		if got := EntryLabel(tc.title, tc.url); got != tc.want {
 			t.Errorf("EntryLabel(%q, %q) = %q, want %q", tc.title, tc.url, got, tc.want)
 		}
+	}
+}
+
+func TestSafeURLDropsCredentials(t *testing.T) {
+	for raw, secrets := range map[string][]string{
+		"http://admin:1234#5@router":      {"admin", "1234"},
+		"http://user:12/34@host.example":  {"user", "12"},
+		"https://u:p?q@h.example/x?t=tok": {"u:", "p?q", "tok"},
+		"u:secret@h.example#frag":         {"secret", "frag"},
+	} {
+		got := SafeURL(raw)
+		for _, s := range secrets {
+			if strings.Contains(got, s) {
+				t.Errorf("SafeURL(%q) = %q, contains %q", raw, got, s)
+			}
+		}
+	}
+	if got := SafeURL(""); got != "" {
+		t.Errorf("SafeURL(\"\") = %q", got)
+	}
+}
+
+func TestValidateWrappedLines(t *testing.T) {
+	j := Item{Label: "J"}
+	for i := range 17 {
+		j.Fields = append(j.Fields, FieldBinding{Field: "a", Name: "A" + strconv.Itoa(i)})
+	}
+	r := Request{
+		Kind:   KindRead,
+		Origin: "Codex (~/x)",
+		Items:  []Item{j, {Label: "Bank — bank.example", Fields: []FieldBinding{{Field: "password", Name: "P"}}}},
+		TTL:    5 * time.Minute,
+		TOTP:   true,
+		Reason: "deploy",
+	}
+	if n := utf8.RuneCountInString(render(r)); n > MaxMessageRunes {
+		t.Fatalf("test request has %d runes; it must fit the rune cap to test lines", n)
+	}
+	if err := Validate(r); !errors.Is(err, ErrTooLong) {
+		t.Errorf("17 short fields: %v, want ErrTooLong", err)
+	}
+	if got := Message(r); got != "" {
+		t.Errorf("Message = %q, want empty", got)
 	}
 }

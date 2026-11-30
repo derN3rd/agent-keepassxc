@@ -296,7 +296,7 @@ The agent must not be able to approve its own request: not by clicking, typing, 
 | Linux | `pkcheck --allow-user-interaction` for action `io.github.agentkeepassxc.approve` (`auth_self`, never `auth_self_keep`); request details passed via `--detail` and shown in the message | The polkit agent asks for the user's password or fingerprint (PAM / fprintd) |
 | Windows | `UserConsentVerifier.RequestVerificationAsync(message)` (Windows Hello) | Needs PIN, face, or fingerprint |
 
-The request summary (agent, entries, fields, env names, TTL, reason) is the prompt's message text. On macOS the multi-line reason is shown wrapped, as "akpxc is trying to <reason>" followed by "Enter the password for the user "<full name>" to continue with akpxc." The copy is therefore written to read naturally after "akpxc is trying to " (D21). macOS truncates the prompt text after about 22 lines (~470 characters, measured on macOS 27.2), so akpxc rejects requests whose prompt text would exceed 400 characters and asks the agent to split them (D22).
+The request summary (agent, entries, fields, env names, TTL, reason) is the prompt's message text. On macOS the multi-line reason is shown wrapped, as "akpxc is trying to <reason>" followed by "Enter the password for the user "<full name>" to continue with akpxc." The copy is therefore written to read naturally after "akpxc is trying to " (D21). macOS truncates the prompt text after about 22 wrapped lines (~470 characters, measured on macOS 27.2), so akpxc rejects requests whose prompt text would exceed 400 characters or about 20 wrapped lines (estimated at 26 characters per line, including the "akpxc is trying to " prefix) and asks the agent to split them (D22).
 
 **Why not our own dialog window with a "do not capture" flag** (`NSWindow.sharingType = .none`, `SetWindowDisplayAffinity`)? Capture exclusion is not uniformly honoured by all capture APIs and offers no protection against clicking. A plain "Allow" button can be pressed by accessibility automation. OS user verification solves the actual problem, and since **prompts never contain secret values**, a screen recording of a prompt leaks nothing.
 
@@ -452,7 +452,7 @@ Homepage: static site on GitHub Pages from `site/`, no framework. Pages: landing
 | D19 | `setup` adds database connections instead of switching | The protocol supports several associations; no re-setup when switching tabs (§6.7) |
 | D20 | Redact the union of all matches, not the longest match at each position | A greedy scan leaks the tail of a secret that overlaps an earlier, shorter one (`ab` then `bcdef` in `abcdef`) (§6.6) |
 | D21 | Prompt copy is phrased to follow macOS's "<app> is trying to" prefix | macOS prepends it to the reason (§7.2) |
-| D22 | Prompt text capped at 400 characters; longer requests are rejected, not truncated | macOS cuts the prompt after ~22 lines, hiding items, TTL, and reason (§7.2) |
+| D22 | Prompt text capped at 400 characters and about 20 wrapped lines (~26 characters per line estimate); longer requests are rejected, not truncated | macOS cuts the prompt after ~22 wrapped lines (measured), hiding items, TTL, and reason (§7.2) |
 | D23 | Prompt layout chosen by the maintainer from real macOS renderings (grouped entries, 'field as NAME') | Easier to scan than one dense line per entry; the reason sits apart from what is requested (§6.3) |
 
 ## 13. Open items and future work
