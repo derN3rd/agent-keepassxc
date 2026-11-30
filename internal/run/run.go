@@ -2,6 +2,8 @@ package run
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -29,7 +31,8 @@ func Run(ctx context.Context, argv []string, secrets []redact.Secret, stdin io.R
 
 	env := make([]string, 0, len(os.Environ())+len(secrets))
 	for _, kv := range os.Environ() {
-		if name, _, _ := strings.Cut(kv, "="); values[name] == nil {
+		name, _, _ := strings.Cut(kv, "=")
+		if _, isSecret := values[name]; !isSecret {
 			env = append(env, kv)
 		}
 	}
@@ -48,7 +51,12 @@ func Run(ctx context.Context, argv []string, secrets []redact.Secret, stdin io.R
 	defer signal.Stop(sigs)
 
 	if err := cmd.Start(); err != nil {
-		return 0, err
+		// The raw error embeds the expanded argv[0], which may contain a secret.
+		cause := err
+		for u := errors.Unwrap(cause); u != nil; u = errors.Unwrap(cause) {
+			cause = u
+		}
+		return 0, fmt.Errorf("cannot start %q: %w", argv[0], cause)
 	}
 	stop := make(chan struct{})
 	fwdDone := make(chan struct{})
@@ -63,7 +71,7 @@ func Run(ctx context.Context, argv []string, secrets []redact.Secret, stdin io.R
 			}
 		}
 	}()
-	waitErr := cmd.Wait()
+	_ = cmd.Wait()
 	close(stop)
 	<-fwdDone
 	_ = so.Close()
@@ -75,5 +83,5 @@ func Run(ctx context.Context, argv []string, secrets []redact.Secret, stdin io.R
 	if code := cmd.ProcessState.ExitCode(); code >= 0 {
 		return code, nil
 	}
-	return 1, waitErr
+	return 1, nil
 }

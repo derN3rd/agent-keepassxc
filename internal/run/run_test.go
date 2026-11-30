@@ -96,3 +96,25 @@ func TestNotFound(t *testing.T) {
 		t.Fatal("expected error")
 	}
 }
+
+func TestStartErrorDoesNotLeakSecret(t *testing.T) {
+	for _, a0 := range []string{"{{P}}", "./x-{{P}}"} {
+		var out, errb syncBuf
+		_, err := Run(context.Background(), []string{a0}, fixture, nil, &out, &errb)
+		if err == nil || strings.Contains(err.Error(), "hunter22") {
+			t.Fatalf("argv0 %q: err=%v (must be non-nil and secret-free)", a0, err)
+		}
+	}
+}
+
+func TestPartialOutputAtClose(t *testing.T) {
+	for script, want := range map[string]string{
+		`printf 'x hunt'; printf 'er22'`: "x [REDACTED:P]",
+		`printf 'abc hun'`:               "abc hun",
+	} {
+		_, out, _, err := runSh(t, script, fixture)
+		if err != nil || out != want {
+			t.Fatalf("script %q: out=%q want %q err=%v", script, out, want, err)
+		}
+	}
+}
