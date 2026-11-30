@@ -64,9 +64,10 @@ akpxc unenv --all
 | Code | Meaning | What to do |
 |---|---|---|
 | 0 | Success | |
+| 1 | General error, e.g. a missing field (the error lists the entry's available field names) or KeePassXC did not answer in time | Read the error; fix the field name or ask the user to check KeePassXC for an open dialog |
 | 2 | Usage error, or a request too long for the approval prompt | Fix the command; split a long request into several `env` calls with fewer entries or fields, or a shorter `--reason` |
 | 3 | User denied | Do not retry unchanged; ask the user |
-| 4 | KeePassXC not running or locked, `akpxc` not set up, or your sandbox blocks the `akpxc` socket | Ask the user to unlock KeePassXC, run `akpxc setup`, or allow the socket path from the error message in your sandbox settings |
+| 4 | KeePassXC not running or locked, `akpxc` not set up, or your sandbox blocks the `akpxc` socket | Ask the user to unlock KeePassXC, to run `akpxc setup`, or to allow the socket path from the error message in your sandbox settings |
 | 5 | Approval timed out | Tell the user a prompt is waiting, then retry once |
 | 125 | `akpxc` failed before running your command: unknown `{{NAME}}`, program not found, or the `akpxc` daemon unreachable | Read the error |
 | other | Exit code of your command | |

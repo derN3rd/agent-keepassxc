@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/derN3rd/agent-keepassxc/docs"
 	"github.com/derN3rd/agent-keepassxc/internal/setup"
@@ -20,12 +21,15 @@ func run(args []string, stdout, stderr io.Writer) int {
 		cmd = args[0]
 	}
 	switch cmd {
-	case "", "help":
+	case "", "help", "-h", "--help":
 		fmt.Fprint(stdout, docs.AgentGuide)
 		return 0
-	case "version":
+	case "version", "--version":
 		fmt.Fprintln(stdout, "akpxc dev")
 		return 0
+	}
+	if strings.HasPrefix(cmd, "-") && cmd != "--" {
+		return usage(stderr, fmt.Sprintf("unknown option %q", cmd))
 	}
 	if cfg, _ := loadAdmin(); cfg.SkipApproval {
 		fmt.Fprintln(stderr, "akpxc: WARNING: approvals are disabled by SUPER_DANGEROUS_SKIP_APPROVAL in /etc/agent-keepassxc/config.toml")

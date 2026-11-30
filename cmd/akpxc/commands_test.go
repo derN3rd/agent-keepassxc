@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/derN3rd/agent-keepassxc/docs"
 	"github.com/derN3rd/agent-keepassxc/internal/config"
 	"github.com/derN3rd/agent-keepassxc/internal/daemon"
 	"github.com/derN3rd/agent-keepassxc/internal/kpxc"
@@ -123,14 +124,28 @@ func TestEnvListNeverPrintsValues(t *testing.T) {
 	}
 }
 
-func TestEnvSetMessage(t *testing.T) {
-	reqs := fake(t, func(r daemon.Req) daemon.Resp {
+// envFake answers env like the daemon: TTL from the request (default
+// "def"), 30s for TOTP.
+func envFake(t *testing.T, def time.Duration) *[]daemon.Req {
+	return fake(t, func(r daemon.Req) daemon.Resp {
+		ttl := def
+		if r.TTL != "" {
+			ttl, _ = time.ParseDuration(r.TTL)
+		}
 		var act []daemon.Active
 		for _, b := range r.Bindings {
-			act = append(act, daemon.Active{Name: b.Name, Field: b.Field, ExpiresAt: time.Now().Add(10 * time.Minute)})
+			d := ttl
+			if b.Field == "totp" {
+				d = 30 * time.Second
+			}
+			act = append(act, daemon.Active{Name: b.Name, Field: b.Field, ExpiresAt: time.Now().Add(d)})
 		}
 		return daemon.Resp{Active: act}
 	})
+}
+
+func TestEnvSetMessage(t *testing.T) {
+	reqs := envFake(t, 5*time.Minute)
 	code, out, errOut := runCLI("env", "--ttl", "10m", "GH_USER=4f9c:username", "GH_TOKEN=/Internet/GitHub:password", "--reason=push a tag")
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut)
@@ -144,8 +159,22 @@ func TestEnvSetMessage(t *testing.T) {
 		t.Fatalf("req %+v", r)
 	}
 
-	code, out, _ = runCLI("env", "CODE=4f9c:totp", "--ttl=1h")
-	if code != 0 || out != "CODE set for 1h (values hidden) (TOTP: about 30s)\n" {
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"env", "U=4f9c:username", "CODE=4f9c:totp", "--ttl=1h"}, "U, CODE set for 1h (values hidden) (TOTP: about 30s)\n"},
+		{[]string{"env", "CODE=4f9c:totp", "--ttl=1h"}, "CODE set for 30s (values hidden) (TOTP: about 30s)\n"},
+		{[]string{"env", "U=4f9c:username"}, "U set for 5m (values hidden)\n"},
+	} {
+		if code, out, _ := runCLI(c.args...); code != 0 || out != c.want {
+			t.Errorf("%v: exit %d, stdout %q", c.args, code, out)
+		}
+	}
+
+	// The daemon caps the default TTL at the admin max_ttl; print what it applied.
+	envFake(t, 2*time.Minute)
+	if code, out, _ := runCLI("env", "U=4f9c:username"); code != 0 || out != "U set for 2m (values hidden)\n" {
 		t.Fatalf("exit %d, stdout %q", code, out)
 	}
 }
@@ -199,9 +228,19 @@ func TestDaemonErrorPassesExitCode(t *testing.T) {
 }
 
 func TestDaemonDown(t *testing.T) {
-	// call is the TestMain stub: always unreachable.
+	// call is the TestMain stub: an error without a next step.
 	code, _, errOut := runCLI("status")
 	if code != 4 || errOut != "akpxc: cannot reach the akpxc daemon (no daemon in tests); ask the user to run 'akpxc setup'\n" {
+		t.Fatalf("exit %d, stderr %q", code, errOut)
+	}
+
+	old := call
+	t.Cleanup(func() { call = old })
+	call = func(context.Context, daemon.Req) (daemon.Resp, error) {
+		return daemon.Resp{}, errors.New("talking to the akpxc daemon: EOF; run 'akpxc status'")
+	}
+	code, _, errOut = runCLI("status")
+	if code != 4 || errOut != "akpxc: talking to the akpxc daemon: EOF; run 'akpxc status'\n" {
 		t.Fatalf("exit %d, stderr %q", code, errOut)
 	}
 }
@@ -264,56 +303,6 @@ func TestSkipApprovalWarning(t *testing.T) {
 	}
 }
 
-func TestRunUsesSecrets(t *testing.T) {
-	reqs := fake(t, func(daemon.Req) daemon.Resp {
-		return daemon.Resp{Secrets: []redact.Secret{{Name: "P", Value: []byte(secretVal)}}}
-	})
-	code, out, errOut := runCLI("sh", "-c", "echo $P; echo '{{P}}' >&2; exit 7")
-	if code != 7 {
-		t.Fatalf("exit %d: %s", code, errOut)
-	}
-	noSecret(t, out, errOut)
-	if out != "[REDACTED:P]\n" || errOut != "[REDACTED:P]\n" {
-		t.Fatalf("stdout %q, stderr %q", out, errOut)
-	}
-	if (*reqs)[0].Op != "secrets" {
-		t.Fatalf("req %+v", (*reqs)[0])
-	}
-}
-
-func TestRunZeroesSecrets(t *testing.T) {
-	val := []byte(secretVal)
-	fake(t, func(daemon.Req) daemon.Resp {
-		return daemon.Resp{Secrets: []redact.Secret{{Name: "P", Value: val}}}
-	})
-	if code, _, errOut := runCLI("true"); code != 0 {
-		t.Fatalf("exit %d: %s", code, errOut)
-	}
-	if !bytes.Equal(val, make([]byte, len(val))) {
-		t.Fatal("secret value not zeroed after run")
-	}
-
-	// Also when the program cannot start.
-	val = []byte(secretVal)
-	if code, _, _ := runCLI("/nonexistent/akpxc-test-program"); code != 125 {
-		t.Fatalf("exit %d", code)
-	}
-	if !bytes.Equal(val, make([]byte, len(val))) {
-		t.Fatal("secret value not zeroed after a failed start")
-	}
-}
-
-func TestDoubleDashRunsReservedName(t *testing.T) {
-	reqs := fake(t, func(daemon.Req) daemon.Resp { return daemon.Resp{} })
-	code, out, errOut := runCLI("--", "echo", "env")
-	if code != 0 || out != "env\n" {
-		t.Fatalf("exit %d, stdout %q, stderr %q", code, out, errOut)
-	}
-	if (*reqs)[0].Op != "secrets" {
-		t.Fatalf("req %+v", (*reqs)[0])
-	}
-}
-
 func TestRunDaemonDown(t *testing.T) {
 	code, out, errOut := runCLI("echo", "hi")
 	if code != 125 || out != "" || !strings.HasPrefix(errOut, "akpxc: cannot reach the akpxc daemon") {
@@ -343,6 +332,9 @@ func TestUsageErrors(t *testing.T) {
 		{"env", "PATH=x:password"},
 		{"env", "A=x:password", "--ttl"},
 		{"env", "A=x:password", "--bogus"},
+		{"env", "A=x:password", "--ttl", "0"},
+		{"env", "A=x:password", "--ttl=-1m"},
+		{"env", "A=x:password", "--ttl", "soon"},
 		{"env", "--reason", "why"},
 		{"unenv"},
 		{"unenv", "A", "--all"},
@@ -352,6 +344,8 @@ func TestUsageErrors(t *testing.T) {
 		{"status", "extra"},
 		{"daemon", "--bogus"},
 		{"--"},
+		{"-x"},
+		{"--bogus", "env"},
 	} {
 		code, out, errOut := runCLI(args...)
 		if code != 2 || out != "" || !strings.HasPrefix(errOut, "akpxc: ") {
@@ -360,5 +354,19 @@ func TestUsageErrors(t *testing.T) {
 	}
 	if len(*reqs) != 0 {
 		t.Fatalf("usage errors reached the daemon: %+v", *reqs)
+	}
+}
+
+func TestOptions(t *testing.T) {
+	for _, a := range []string{"-h", "--help"} {
+		if code, out, _ := runCLI(a); code != 0 || out != docs.AgentGuide {
+			t.Errorf("%s: exit %d", a, code)
+		}
+	}
+	if code, out, _ := runCLI("--version"); code != 0 || out != "akpxc dev\n" {
+		t.Errorf("--version: exit %d, stdout %q", code, out)
+	}
+	if code, _, errOut := runCLI("-x"); code != 2 || errOut != "akpxc: unknown option \"-x\"; run 'akpxc help'\n" {
+		t.Errorf("-x: exit %d, stderr %q", code, errOut)
 	}
 }

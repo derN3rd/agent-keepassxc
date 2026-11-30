@@ -34,7 +34,12 @@ func request(stderr io.Writer, r daemon.Req) (daemon.Resp, int) {
 	r.Cwd, _ = os.Getwd()
 	resp, err := call(context.Background(), r)
 	if err != nil {
-		fmt.Fprintf(stderr, "akpxc: cannot reach the akpxc daemon (%v); ask the user to run 'akpxc setup'\n", err)
+		// daemon.Call ends most errors with "; <next step>"; add one where it does not.
+		if msg := err.Error(); strings.Contains(msg, "; ") {
+			fmt.Fprintf(stderr, "akpxc: %s\n", msg)
+		} else {
+			fmt.Fprintf(stderr, "akpxc: cannot reach the akpxc daemon (%s); ask the user to run 'akpxc setup'\n", msg)
+		}
 		return daemon.Resp{}, 4
 	}
 	if resp.Exit != 0 {
@@ -146,27 +151,41 @@ func cmdEnv(args []string, stdout, stderr io.Writer) int {
 	if len(req.Bindings) == 0 {
 		return usage(stderr, "env needs at least one NAME=REF:FIELD")
 	}
-	ttl := 5 * time.Minute // the daemon's default; ponytail: wrong if the admin max_ttl is below 5m
 	if req.TTL != "" {
-		d, err := time.ParseDuration(req.TTL)
-		if err != nil {
-			return usage(stderr, fmt.Sprintf("invalid --ttl %q; use a duration such as 10m", req.TTL))
+		if d, err := time.ParseDuration(req.TTL); err != nil || d <= 0 {
+			return usage(stderr, fmt.Sprintf("invalid --ttl %q; use a positive duration such as 10m", req.TTL))
 		}
-		ttl = d
 	}
 
-	if _, code := request(stderr, req); code != 0 {
+	resp, code := request(stderr, req)
+	if code != 0 {
 		return code
 	}
+	// Print the TTL the daemon applied (it may cap it), taken from the
+	// latest expiry of the requested names; TOTP counts only if alone.
+	fields := map[string]string{}
 	names := make([]string, len(req.Bindings))
 	totp := ""
 	for i, b := range req.Bindings {
-		names[i] = b.Name
+		names[i], fields[b.Name] = b.Name, b.Field
 		if b.Field == "totp" {
 			totp = " (TOTP: about 30s)"
 		}
 	}
-	fmt.Fprintf(stdout, "%s set for %s (values hidden)%s\n", strings.Join(names, ", "), short(ttl), totp)
+	var last, lastTOTP time.Time
+	for _, a := range resp.Active {
+		switch f, ok := fields[a.Name]; {
+		case !ok:
+		case f == "totp" && a.ExpiresAt.After(lastTOTP):
+			lastTOTP = a.ExpiresAt
+		case f != "totp" && a.ExpiresAt.After(last):
+			last = a.ExpiresAt
+		}
+	}
+	if last.IsZero() {
+		last = lastTOTP
+	}
+	fmt.Fprintf(stdout, "%s set for %s (values hidden)%s\n", strings.Join(names, ", "), short(time.Until(last).Round(time.Second)), totp)
 	return 0
 }
 
