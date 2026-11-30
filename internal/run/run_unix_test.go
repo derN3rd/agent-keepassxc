@@ -8,6 +8,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestSignalForwarded(t *testing.T) {
@@ -42,4 +44,31 @@ func TestSignalForwarded(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("Run did not return")
 	}
+}
+
+func TestCloseInheritedFDs(t *testing.T) {
+	fd, err := syscall.Dup(2) // dup(2) clears close-on-exec
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer syscall.Close(fd)
+	if cloexec(t, fd) {
+		t.Fatal("dup'd fd already close-on-exec")
+	}
+	CloseInheritedFDs()
+	if !cloexec(t, fd) {
+		t.Fatal("inherited fd is not close-on-exec")
+	}
+	if cloexec(t, 2) {
+		t.Fatal("stderr must stay inheritable")
+	}
+}
+
+func cloexec(t *testing.T, fd int) bool {
+	t.Helper()
+	flags, err := unix.FcntlInt(uintptr(fd), unix.F_GETFD, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return flags&unix.FD_CLOEXEC != 0
 }

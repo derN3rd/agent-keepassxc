@@ -28,13 +28,3 @@ func TestVersion(t *testing.T) {
 		t.Fatalf("exit %d, out %q", code, out.String())
 	}
 }
-
-func TestUnknownCommand(t *testing.T) {
-	var out, errOut bytes.Buffer
-	if code := run([]string{"nope"}, &out, &errOut); code != 2 {
-		t.Fatalf("exit %d", code)
-	}
-	if want := "akpxc: unknown command \"nope\"; run 'akpxc help'\n"; errOut.String() != want {
-		t.Fatalf("stderr %q", errOut.String())
-	}
-}

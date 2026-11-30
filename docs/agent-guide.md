@@ -16,7 +16,7 @@
 ```sh
 # 1. Find the entry (the first search in a session asks the user; then 5 minutes free)
 akpxc search github
-# 4f9c...e21a   GitHub   https://github.com
+# 4f9c...e21a   GitHub   github.com
 
 # 2. Request fields into names (the user approves; values stay hidden)
 akpxc env GH_USER=4f9c...e21a:username GH_TOKEN=4f9c...e21a:password --reason "create a release via the GitHub API"
@@ -30,6 +30,8 @@ akpxc sh -c 'psql "postgres://$DB_USER@db.local/app"'
 
 # 4. Clean up
 akpxc unenv --all
+# removed GH_USER
+# removed GH_TOKEN
 ```
 
 ## Commands
@@ -37,22 +39,23 @@ akpxc unenv --all
 | Command | What it does |
 |---|---|
 | `akpxc` / `akpxc help` | Prints this guide |
-| `akpxc search <query> [--json]` | Searches entry titles and URLs. Returns `uuid  title  url`. Needs a 5-minute grant per session (the first search asks the user) |
+| `akpxc search <query> [--json]` | Searches entry titles and URLs. Prints `uuid  title  host` (tab-separated; JSON keys `uuid`, `title`, `url`). Only the URL's host is shown, and nothing if the URL contains `@`. Needs a 5-minute grant per session (the first search asks the user) |
 | `akpxc env NAME=REF:FIELD ... [--ttl 5m] [--reason TEXT]` | Requests fields and binds them to names. `REF` = UUID from search, or path `/Group/Title`. `FIELD` = `username`, `password`, `totp`, or a custom field name such as `'Recovery Code'` |
-| `akpxc env` | Lists active names and remaining time (never values) |
+| `akpxc env` | Lists active names: `NAME  field  expires in 4m12s` (never values) |
 | `akpxc <program> [args...]` | Runs the program with all active secrets as env vars, replaces `{{NAME}}` in arguments, and redacts output |
 | `akpxc -- <program> ...` | Same, for program names that collide with subcommands (e.g. `akpxc -- env`) |
-| `akpxc unenv NAME... \| --all` | Removes secrets now |
-| `akpxc status` | Shows session, search grant, active names, KeePassXC state |
+| `akpxc unenv NAME... \| --all` | Removes secrets now and prints `removed NAME` for each |
+| `akpxc status` | Shows daemon, session, search grant, active names, KeePassXC state, and admin config warnings |
 
 ## Good to know
 
 - **Names:** uppercase letters, digits, `_`. Names like `PATH`, `HOME`, `LD_*`, `DYLD_*` are rejected.
 - **Expiry:** secrets expire 5 minutes after approval by default (`--ttl` up to 60m). Using them does not extend the time. When a secret has expired, request it again.
-- **TOTP:** a `totp` value expires with the code (about 30 seconds). Request it right before the command that needs it.
+- **TOTP:** a `totp` value expires with the code (about 30 seconds). Request it right before the command that needs it. `env` then ends its message with `(TOTP: about 30s)`.
 - **Session:** secrets belong to your agent session only. They are gone when you exit.
 - **Why `{{NAME}}` and not `$NAME`:** your shell expands `$NAME` before `akpxc` runs, and it is empty there. `$NAME` works only inside a shell that `akpxc` starts, like `akpxc sh -c '... $NAME ...'`.
 - **Redaction:** values (including base64, URL, JSON, hex forms, and `user:pass` base64) are replaced with `[REDACTED:NAME]` in stdout and stderr.
+- **Setup:** `akpxc setup` is not implemented yet. Until it is, `akpxc` starts a temporary daemon by itself.
 - **No TTY:** commands run under `akpxc` see pipes, not a terminal.
 - **Missing custom field:** custom fields must be named `KPH: <name>` in KeePassXC. If a field is missing, the error lists available field names. Ask the user to rename the field.
 
@@ -61,9 +64,9 @@ akpxc unenv --all
 | Code | Meaning | What to do |
 |---|---|---|
 | 0 | Success | |
-| 2 | Usage error | Fix the command |
+| 2 | Usage error, or a request too long for the approval prompt | Fix the command; split a long request into several `env` calls with fewer entries or fields, or a shorter `--reason` |
 | 3 | User denied | Do not retry unchanged; ask the user |
 | 4 | KeePassXC not running or locked, `akpxc` not set up, or your sandbox blocks the `akpxc` socket | Ask the user to unlock KeePassXC, run `akpxc setup`, or allow the socket path from the error message in your sandbox settings |
 | 5 | Approval timed out | Tell the user a prompt is waiting, then retry once |
-| 125 | `akpxc` failed before running your command (e.g. unknown `{{NAME}}`) | Read the error |
+| 125 | `akpxc` failed before running your command: unknown `{{NAME}}`, program not found, or the `akpxc` daemon unreachable | Read the error |
 | other | Exit code of your command | |

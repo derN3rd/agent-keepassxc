@@ -21,11 +21,31 @@ func run(args []string, stdout, stderr io.Writer) int {
 	switch cmd {
 	case "", "help":
 		fmt.Fprint(stdout, docs.AgentGuide)
+		return 0
 	case "version":
 		fmt.Fprintln(stdout, "akpxc dev")
-	default:
-		fmt.Fprintf(stderr, "akpxc: unknown command %q; run 'akpxc help'\n", cmd)
-		return 2
+		return 0
 	}
-	return 0
+	if cfg, _ := loadAdmin(); cfg.SkipApproval {
+		fmt.Fprintln(stderr, "akpxc: WARNING: approvals are disabled by SUPER_DANGEROUS_SKIP_APPROVAL in /etc/agent-keepassxc/config.toml")
+	}
+	switch cmd {
+	case "search":
+		return cmdSearch(args[1:], stdout, stderr)
+	case "env":
+		return cmdEnv(args[1:], stdout, stderr)
+	case "unenv":
+		return cmdUnenv(args[1:], stdout, stderr)
+	case "status":
+		return cmdStatus(args[1:], stdout, stderr)
+	case "daemon":
+		return cmdDaemon(args[1:], stderr)
+	case "setup":
+		fmt.Fprintln(stderr, "akpxc: setup is not implemented yet")
+		return 1
+	case "--":
+		return runProgram(args[1:], stdout, stderr)
+	default:
+		return runProgram(args, stdout, stderr)
+	}
 }
