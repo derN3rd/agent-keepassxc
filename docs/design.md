@@ -146,6 +146,7 @@ A **session** is one running agent instance. Grants and secrets belong to a sess
 - The daemon identifies the caller from the socket's peer credentials, which the caller cannot forge: `LOCAL_PEERPID` (macOS), `SO_PEERCRED` (Linux), `GetNamedPipeClientProcessId` (Windows).
 - It walks the process tree upward to the first process whose executable matches a known agent (`claude`, `codex`, `gemini`, `opencode`, `cursor-agent`, `aider`, `goose`, `amp`, …; the list lives in code). Detection uses `argv[0]` as well as the executable path, because some agents run from versioned executables (Claude Code's executable is `~/.local/share/claude/versions/<version>`; `argv[0]` is `~/.local/bin/claude`). If none matches, the session is the grandparent of `akpxc` (the process that spawned the agent's shell).
 - Session key = `(pid, process start time)`, so PID reuse cannot inherit a session.
+- The daemon answers only peers with its own uid, and rejects a peer whose process started after the daemon accepted the connection (the PID was reused). On Linux this check is coarse: start times derive from `btime`, which has 1-second precision. The Linux plan must revisit it.
 - When the session process exits, the daemon drops everything belonging to it (liveness check every 15 seconds and on every request).
 - Every approval prompt shows where the request comes from:
   - the **agent** (e.g. Claude Code, Codex), detected from the session process's executable path and arguments;
@@ -350,6 +351,7 @@ To steal a secret silently, an agent must bypass **both**: talk to the KeePassXC
 - Search metadata (titles, URLs, UUIDs) via direct `get-database-entries` once the user has enabled that setting.
 - Root, or malware with the user's privileges outside the agent.
 - Secrets lingering in process memory (Go GC, swap). We minimise lifetime and zero buffers where possible.
+- A process that connects to the daemon, forks, and then execs `akpxc`. The `secrets` request is answered only when the caller's executable is `akpxc`, but that is checked at request time, so such a process can still receive its own session's approved secrets. This is within the accepted risk of the first bullet: an agent can run `akpxc sh -c …` itself. A later macOS hardening is to check the peer's `LOCAL_PEERTOKEN` pidversion.
 
 ## 9. Storage
 
@@ -454,6 +456,8 @@ Homepage: static site on GitHub Pages from `site/`, no framework. Pages: landing
 | D21 | Prompt copy is phrased to follow macOS's "<app> is trying to" prefix | macOS prepends it to the reason (§7.2) |
 | D22 | Prompt text capped at 400 characters and about 20 wrapped lines (~26 characters per line estimate); longer requests are rejected, not truncated | macOS cuts the prompt after ~22 wrapped lines (measured), hiding items, TTL, and reason (§7.2) |
 | D23 | Prompt layout chosen by the maintainer from real macOS renderings (grouped entries, 'field as NAME') | Easier to scan than one dense line per entry; the reason sits apart from what is requested (§6.3) |
+| D24 | Daemon checks the peer's uid, rejects peers started after accept (PID reuse), and releases secrets only to its own executable | Other users get no answer; a reused PID cannot borrow a session; only `akpxc` run mode receives values (§5.2, §8.4) |
+| D25 | One daemon per user via `flock` on `daemon.lock` next to the socket; only the lock holder removes a stale socket | Two daemons starting together (fallback race) cannot unlink each other's socket (§5.1.1) |
 
 ## 13. Open items and future work
 

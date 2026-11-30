@@ -729,3 +729,18 @@ func TestGrantExpiry(t *testing.T) {
 		t.Fatal("grant after expiry")
 	}
 }
+
+// TestApproveCovered: when another request already covered this one, no
+// prompt is shown and the caller is told so (it must not store a grant).
+func TestApproveCovered(t *testing.T) {
+	f := setup(t, config.Defaults())
+	r := approve.Request{Kind: approve.KindSearch, Origin: "x", TTL: time.Minute}
+	covered, err := f.st.approve(context.Background(), r, func() bool { return true })
+	if err != nil || !covered || f.approvals() != 0 {
+		t.Fatalf("covered = %v, err = %v, approvals = %d", covered, err, f.approvals())
+	}
+	covered, err = f.st.approve(context.Background(), r, func() bool { return false })
+	if err != nil || covered || f.approvals() != 1 {
+		t.Fatalf("covered = %v, err = %v, approvals = %d", covered, err, f.approvals())
+	}
+}

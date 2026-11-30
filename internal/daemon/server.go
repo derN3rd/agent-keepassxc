@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -271,7 +272,11 @@ func errResp(err error) Resp {
 	case errors.Is(err, context.DeadlineExceeded):
 		return Resp{Exit: 1, Error: "KeePassXC did not answer in time; ask the user to check KeePassXC for an open dialog, then retry"}
 	default:
-		return Resp{Exit: 1, Error: err.Error() + "; run 'akpxc status' to check the setup"}
+		msg := err.Error()
+		if !strings.Contains(msg, "; ") { // "; " starts a next step; give only one
+			msg += "; run 'akpxc status' to check the setup"
+		}
+		return Resp{Exit: 1, Error: msg}
 	}
 }
 
@@ -326,9 +331,14 @@ func RunDaemon(fallback bool) error {
 	}
 
 	ln, err := listenPrivate(path)
+	if errors.Is(err, errDaemonRunning) {
+		fmt.Fprintln(os.Stderr, "akpxc: another akpxc daemon is running")
+		return nil
+	}
 	if err != nil {
 		return err
 	}
+	defer ln.Close()
 	st := NewState(newKeePass(config.KeyringStore(), transport.DialKeePassXC), approve.System(), cfg, nil)
 	st.warnings = warnings
 
@@ -338,12 +348,30 @@ func RunDaemon(fallback bool) error {
 	if fallback {
 		idle = fallbackIdle
 	}
-	return serve(ctx, ln, st, selfExe, idle)
+	return serve(ctx, ln.UnixListener, st, selfExe, idle)
+}
+
+// errDaemonRunning means another daemon holds the lock: this one must exit.
+var errDaemonRunning = errors.New("another akpxc daemon is running")
+
+// lockedListener holds the daemon lock for as long as it listens.
+type lockedListener struct {
+	*net.UnixListener
+	lock *os.File
+}
+
+func (l lockedListener) Close() error {
+	err := l.UnixListener.Close()
+	l.lock.Close()
+	return err
 }
 
 // listenPrivate listens on path inside a 0700 directory owned by this user.
-// It replaces a stale socket, but never a running daemon or another file.
-func listenPrivate(path string) (*net.UnixListener, error) {
+// It first takes an exclusive lock on daemon.lock in that directory, so only
+// one daemon per user runs and only the lock holder replaces a stale socket;
+// it never replaces a socket that answers or another kind of file. Close the
+// listener to release the lock.
+func listenPrivate(path string) (*lockedListener, error) {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
@@ -358,6 +386,21 @@ func listenPrivate(path string) (*net.UnixListener, error) {
 	if err := os.Chmod(dir, 0o700); err != nil {
 		return nil, err
 	}
+	lk, err := lock(filepath.Join(dir, "daemon.lock"))
+	if err != nil {
+		return nil, err
+	}
+	ln, err := listenLocked(path)
+	if err != nil {
+		lk.Close()
+		return nil, err
+	}
+	return &lockedListener{ln, lk}, nil
+}
+
+// listenLocked does the socket part of listenPrivate; the caller holds the
+// lock.
+func listenLocked(path string) (*net.UnixListener, error) {
 	if fi, err := os.Lstat(path); err == nil {
 		if fi.Mode()&os.ModeSocket == 0 {
 			return nil, fmt.Errorf("%s exists and is not a socket; remove it and start the daemon again", path)

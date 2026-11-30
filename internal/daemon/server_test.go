@@ -242,7 +242,8 @@ func TestErrorMapping(t *testing.T) {
 		{approve.ErrUnavailable, 4, "no approval prompt can be shown on this system; the request was denied"},
 		{fmt.Errorf("%w: TTL must not be negative", ErrUsage), 2, "usage error: TTL must not be negative"},
 		{&MissingFieldError{Ref: "Internet/GitHub", Field: "pin", Available: []string{"username", "password"}}, 1, `entry Internet/GitHub has no field "pin"; available: username, password`},
-		{errors.New("boom"), 1, ""},
+		{errors.New("boom"), 1, "boom; run 'akpxc status' to check the setup"},
+		{errors.New("cannot read X; run 'akpxc setup'"), 1, "cannot read X; run 'akpxc setup'"},
 	}
 	for _, c := range cases {
 		r := errResp(c.err)
@@ -501,9 +502,9 @@ func TestKeePassAdapter(t *testing.T) {
 
 	// KeePassXC quit.
 	target = ""
-	kp.mu.Lock()
+	kp.acquire(ctx)
 	kp.drop()
-	kp.mu.Unlock()
+	kp.release()
 	if got := kp.Probe(ctx); got != "not running" {
 		t.Fatalf("Probe not running = %q", got)
 	}
@@ -529,11 +530,21 @@ func TestListenPrivate(t *testing.T) {
 			t.Fatalf("%s: mode %v, %v; want %v", p, fi.Mode().Perm(), err, want)
 		}
 	}
-	if _, err := listenPrivate(path); err == nil || !strings.Contains(err.Error(), "already listens") {
-		t.Fatalf("second daemon: err = %v", err)
+	// A second daemon on the same directory gets no lock and leaves the
+	// first one's socket alone.
+	if ln2, err := listenPrivate(path); !errors.Is(err, errDaemonRunning) {
+		if ln2 != nil {
+			ln2.Close()
+		}
+		t.Fatalf("second daemon: err = %v, want errDaemonRunning", err)
+	}
+	if c, err := net.Dial("unix", path); err != nil {
+		t.Fatalf("first daemon's socket gone: %v", err)
+	} else {
+		c.Close()
 	}
 	ln.SetUnlinkOnClose(false)
-	ln.Close() // leaves a stale socket
+	ln.Close() // leaves a stale socket and releases the lock
 	if ln, err = listenPrivate(path); err != nil {
 		t.Fatalf("stale socket: %v", err)
 	}
@@ -546,5 +557,89 @@ func TestListenPrivate(t *testing.T) {
 	}
 	if _, err := os.Stat(path); err != nil {
 		t.Fatal("the regular file was removed")
+	}
+}
+
+// TestKeePassSlot: status must not wait behind a long KeePassXC call, and a
+// queued call whose client is gone must not either.
+func TestKeePassSlot(t *testing.T) {
+	store := config.MemStore()
+	if err := store.Save([]kpxc.Association{{ID: "a", IDKey: make([]byte, 32)}}); err != nil {
+		t.Fatal(err)
+	}
+	dialing, unblock := make(chan struct{}), make(chan struct{})
+	kp := newKeePass(store, func(ctx context.Context) (net.Conn, error) {
+		close(dialing)
+		<-unblock
+		return nil, fmt.Errorf("%w: test", kpxc.ErrNotRunning)
+	})
+	held := make(chan error, 1)
+	go func() { _, err := kp.Logins(context.Background(), ghUUID); held <- err }()
+	<-dialing // Logins holds the slot
+
+	t0 := time.Now()
+	if got := kp.Probe(context.Background()); got != "busy" {
+		t.Fatalf("Probe = %q, want busy", got)
+	}
+	if d := time.Since(t0); d > 2*time.Second {
+		t.Fatalf("Probe took %v", d)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	queued := make(chan error, 1)
+	go func() { _, err := kp.DatabaseEntries(ctx); queued <- err }()
+	cancel()
+	select {
+	case err := <-queued:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("queued call: err = %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("queued call ignored its cancelled ctx")
+	}
+	close(unblock)
+	if err := <-held; !errors.Is(err, kpxc.ErrNotRunning) {
+		t.Fatalf("Logins: err = %v", err)
+	}
+}
+
+// TestKeePassCancelledKeepsConn: a call whose ctx is already done must not
+// drop the healthy shared connection.
+func TestKeePassCancelledKeepsConn(t *testing.T) {
+	skipWindows(t)
+	srv := kpxctest.New(t, []kpxctest.Entry{{UUID: ghUUID, Title: "GitHub", Password: "pw"}})
+	store := config.MemStore()
+	dials := 0
+	kp := newKeePass(store, func(ctx context.Context) (net.Conn, error) {
+		dials++
+		return (&net.Dialer{}).DialContext(ctx, "unix", srv.Path())
+	})
+	nc, err := net.Dial("unix", srv.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, _ := kpxc.NewConn(nc)
+	defer c.Close()
+	if err := c.ChangePublicKeys(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	a, err := c.Associate(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.Save([]kpxc.Association{a})
+	if _, err := kp.DatabaseEntries(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := kp.Logins(ctx, ghUUID); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled Logins: err = %v", err)
+	}
+	if _, err := kp.Logins(context.Background(), ghUUID); err != nil {
+		t.Fatal(err)
+	}
+	if dials != 1 {
+		t.Fatalf("dials = %d, want 1 (connection kept)", dials)
 	}
 }

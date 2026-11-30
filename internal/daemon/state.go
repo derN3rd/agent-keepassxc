@@ -101,24 +101,25 @@ func NewState(kp KeePass, ap approve.Approver, cfg config.Admin, now func() time
 
 // approve asks the user unless the admin config skips approval. Prompts are
 // serialized; each gets 60 seconds. If done is not nil and reports true once
-// the prompt slot is free, another request already covered this one and no
-// prompt is shown.
-func (st *State) approve(ctx context.Context, r approve.Request, done func() bool) error {
+// the prompt slot is free, another request already covered this one: no
+// prompt is shown and covered is true, so the caller must not store a new
+// grant.
+func (st *State) approve(ctx context.Context, r approve.Request, done func() bool) (covered bool, err error) {
 	if st.cfg.SkipApproval {
-		return nil
+		return false, nil
 	}
 	select {
 	case st.prompt <- struct{}{}:
 	case <-ctx.Done():
-		return ctx.Err()
+		return false, ctx.Err()
 	}
 	defer func() { <-st.prompt }()
 	if done != nil && done() {
-		return nil
+		return true, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, approvalTimeout)
 	defer cancel()
-	return st.ap.Approve(ctx, r)
+	return false, st.ap.Approve(ctx, r)
 }
 
 // Search returns entries whose title or URL contains query (case-insensitive;
@@ -126,16 +127,18 @@ func (st *State) approve(ctx context.Context, r approve.Request, done func() boo
 func (st *State) Search(ctx context.Context, s session.Session, cwd, query string) ([]kpxc.EntryMeta, error) {
 	if !st.hasGrant(s) {
 		r := approve.Request{Kind: approve.KindSearch, Origin: s.Origin(cwd), TTL: st.cfg.SearchGrant}
-		if err := st.approve(ctx, r, func() bool { return st.hasGrant(s) }); err != nil {
+		covered, err := st.approve(ctx, r, func() bool { return st.hasGrant(s) })
+		if err != nil {
 			return nil, err
 		}
-		st.mu.Lock()
-		// Only a new approval starts a grant; one granted while this request
-		// waited for the prompt slot is not extended.
-		if ss := st.get(s); !st.now().Before(ss.grant) {
-			ss.grant = st.now().Add(st.cfg.SearchGrant)
+		// Only an approval in this call starts a grant; one granted while
+		// this request waited for the prompt slot is neither extended nor
+		// renewed, even if it has expired since.
+		if !covered {
+			st.mu.Lock()
+			st.get(s).grant = st.now().Add(st.cfg.SearchGrant)
+			st.mu.Unlock()
 		}
-		st.mu.Unlock()
 	}
 	metas, err := st.kp.DatabaseEntries(ctx)
 	if err != nil {
@@ -203,7 +206,7 @@ func (st *State) Env(ctx context.Context, s session.Session, req EnvRequest) ([]
 		return nil, err
 	}
 
-	if err := st.approve(ctx, r, nil); err != nil {
+	if _, err := st.approve(ctx, r, nil); err != nil {
 		return nil, err
 	}
 	approved := st.now() // the TTL is absolute from approval

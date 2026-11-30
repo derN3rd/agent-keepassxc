@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"sync"
 	"syscall"
 	"time"
 
@@ -18,6 +17,7 @@ const (
 	loginsTimeout = 120 * time.Second // the user may have to answer KeePassXC's access dialog
 	kpTimeout     = 15 * time.Second
 	probeTimeout  = 5 * time.Second // fits the client's 10 s for status
+	probeWait     = 500 * time.Millisecond
 )
 
 // keePass is the State's KeePassXC: one lazily dialled connection, used by
@@ -27,13 +27,25 @@ type keePass struct {
 	store config.AssocStore
 	dial  func(context.Context) (net.Conn, error)
 
-	mu   sync.Mutex // serializes all KeePassXC traffic; guards conn
+	slot chan struct{} // held by the one call talking to KeePassXC; guards conn
 	conn *kpxc.Conn
 }
 
 func newKeePass(store config.AssocStore, dial func(context.Context) (net.Conn, error)) *keePass {
-	return &keePass{store: store, dial: dial}
+	return &keePass{store: store, dial: dial, slot: make(chan struct{}, 1)}
 }
+
+// acquire waits for the slot until ctx ends.
+func (k *keePass) acquire(ctx context.Context) error {
+	select {
+	case k.slot <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (k *keePass) release() { <-k.slot }
 
 func (k *keePass) DatabaseEntries(ctx context.Context) (metas []kpxc.EntryMeta, err error) {
 	err = k.do(ctx, kpTimeout, func(ctx context.Context, c *kpxc.Conn, as []kpxc.Association) error {
@@ -55,11 +67,14 @@ func (k *keePass) Logins(ctx context.Context, ref string) (e kpxc.Entry, err err
 // running", "not set up", "busy", or an error text. It never makes
 // KeePassXC show its unlock window.
 func (k *keePass) Probe(ctx context.Context) string {
-	if !k.mu.TryLock() {
+	wctx, cancel := context.WithTimeout(ctx, probeWait)
+	err := k.acquire(wctx)
+	cancel()
+	if err != nil {
 		return "busy" // a request waits for KeePassXC, maybe on its dialog
 	}
-	k.mu.Unlock()
-	err := k.do(ctx, probeTimeout, func(ctx context.Context, c *kpxc.Conn, as []kpxc.Association) error {
+	defer k.release()
+	err = k.run(ctx, probeTimeout, func(ctx context.Context, c *kpxc.Conn, as []kpxc.Association) error {
 		err := kpxc.ErrNotAssociated
 		for _, a := range as {
 			if err = c.TestAssociate(ctx, a); !errors.Is(err, kpxc.ErrNotAssociated) {
@@ -82,14 +97,21 @@ func (k *keePass) Probe(ctx context.Context) string {
 	}
 }
 
-// do runs f with the current associations on the shared connection,
-// dialling it if needed. Associations are read on every call, so a database
-// added by akpxc setup counts at once. A connection that broke is dropped;
-// if it was already dead before this call (KeePassXC restarted), f runs once
-// more on a fresh one.
+// do waits for the slot (as long as ctx allows), then runs f.
 func (k *keePass) do(ctx context.Context, timeout time.Duration, f func(context.Context, *kpxc.Conn, []kpxc.Association) error) error {
-	k.mu.Lock()
-	defer k.mu.Unlock()
+	if err := k.acquire(ctx); err != nil {
+		return err
+	}
+	defer k.release()
+	return k.run(ctx, timeout, f)
+}
+
+// run runs f with the current associations on the shared connection,
+// dialling it if needed; the caller holds the slot. Associations are read on
+// every call, so a database added by akpxc setup counts at once. A
+// connection that broke is dropped; if it was already dead before this call
+// (KeePassXC restarted), f runs once more on a fresh one.
+func (k *keePass) run(ctx context.Context, timeout time.Duration, f func(context.Context, *kpxc.Conn, []kpxc.Association) error) error {
 	as, err := k.store.Load()
 	if err != nil {
 		return fmt.Errorf("cannot read the KeePassXC connections: %w", err)
@@ -105,6 +127,11 @@ func (k *keePass) do(ctx context.Context, timeout time.Duration, f func(context.
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	for {
+		// A call whose client is gone must not touch, and so break, the
+		// healthy shared connection.
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		fresh := k.conn == nil
 		if fresh {
 			if err := k.connect(ctx); err != nil {
@@ -116,7 +143,8 @@ func (k *keePass) do(ctx context.Context, timeout time.Duration, f func(context.
 		if err == nil || errors.As(err, &pe) {
 			return err
 		}
-		// Any other error may leave the stream out of sync (kpxc.Conn).
+		// Any other error, including a ctx that ended mid-exchange, may leave
+		// the stream out of sync (kpxc.Conn marks itself unusable).
 		k.drop()
 		if fresh || ctx.Err() != nil || !peerGone(err) {
 			return err
@@ -148,7 +176,7 @@ func (k *keePass) connect(ctx context.Context) error {
 	return nil
 }
 
-// drop closes the connection. Callers hold k.mu.
+// drop closes the connection. Callers hold the slot.
 func (k *keePass) drop() {
 	if k.conn != nil {
 		k.conn.Close()
