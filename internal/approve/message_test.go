@@ -1,6 +1,7 @@
 package approve
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -78,15 +79,72 @@ func TestMessageRead(t *testing.T) {
 
 func TestMessageReasonTruncated(t *testing.T) {
 	for _, ch := range []string{"a", "ä", "🔑"} {
-		r := Request{Kind: KindRead, Origin: origin, Items: []Item{github}, TTL: 5 * time.Minute, Reason: strings.Repeat(ch, 250)}
-		want := `Agent's stated reason (unverified): "` + strings.Repeat(ch, 200) + `…"`
+		r := Request{Kind: KindRead, Origin: origin, Items: []Item{github}, TTL: 5 * time.Minute, Reason: strings.Repeat(ch, 150)}
+		want := `Agent's stated reason (unverified): "` + strings.Repeat(ch, 100) + `…"`
 		if got := Message(r); !strings.HasSuffix(got, "\n"+want) {
 			t.Errorf("%q: got %q", ch, got)
 		}
-		r.Reason = strings.Repeat(ch, 200)
-		want = `Agent's stated reason (unverified): "` + strings.Repeat(ch, 200) + `"`
+		r.Reason = strings.Repeat(ch, 100)
+		want = `Agent's stated reason (unverified): "` + strings.Repeat(ch, 100) + `"`
 		if got := Message(r); !strings.HasSuffix(got, "\n"+want) {
-			t.Errorf("%q exact 200: got %q", ch, got)
+			t.Errorf("%q exact 100: got %q", ch, got)
+		}
+	}
+}
+
+func TestMessagePartCaps(t *testing.T) {
+	r := Request{
+		Kind:   KindRead,
+		Origin: strings.Repeat("o", 101),
+		Items:  []Item{{Label: strings.Repeat("l", 61), Fields: []FieldBinding{{Field: strings.Repeat("f", 41), Name: strings.Repeat("N", 65)}}}},
+		TTL:    time.Minute,
+	}
+	want := "allow " + strings.Repeat("o", 100) + "… to read from KeePassXC:\n  " +
+		strings.Repeat("l", 60) + "… → " + strings.Repeat("f", 40) + "… → " + strings.Repeat("N", 64) + "…\n" +
+		"Valid for 1 minute."
+	if got := Message(r); got != want {
+		t.Errorf("\n got %q\nwant %q", got, want)
+	}
+}
+
+func TestValidate(t *testing.T) {
+	example := Request{Kind: KindRead, Origin: origin, Items: []Item{github}, TTL: 5 * time.Minute, Reason: "push release tag"}
+	if err := Validate(example); err != nil {
+		t.Fatalf("design example: %v", err)
+	}
+	if err := Validate(Request{Kind: KindSearch, Origin: origin, TTL: 5 * time.Minute}); err != nil {
+		t.Fatalf("search: %v", err)
+	}
+
+	long := example
+	long.Items = nil
+	for i := range 5 {
+		long.Items = append(long.Items, Item{
+			Label:  `"Entry ` + strings.Repeat("x", i+20) + `" (https://example.com/login)`,
+			Fields: []FieldBinding{{Field: "username", Name: "USER_" + strings.Repeat("A", i)}, {Field: "password", Name: "PASS_" + strings.Repeat("A", i)}},
+		})
+	}
+	if err := Validate(long); !errors.Is(err, ErrTooLong) {
+		t.Errorf("5 entries: %v, want ErrTooLong", err)
+	}
+	if got := Message(long); got != "" {
+		t.Errorf("5 entries: Message = %q, want empty", got)
+	}
+
+	for name, r := range map[string]Request{
+		"unknown kind":   {Origin: origin, Items: []Item{github}, TTL: time.Minute},
+		"read no items":  {Kind: KindRead, Origin: origin, TTL: time.Minute},
+		"item no fields": {Kind: KindRead, Origin: origin, Items: []Item{github, {Label: "/X"}}, TTL: time.Minute},
+		"empty origin":   {Kind: KindSearch, Origin: " \n", TTL: time.Minute},
+		"zero ttl":       {Kind: KindSearch, Origin: origin},
+		"negative ttl":   {Kind: KindRead, Origin: origin, Items: []Item{github}, TTL: -time.Minute},
+	} {
+		err := Validate(r)
+		if err == nil || errors.Is(err, ErrTooLong) {
+			t.Errorf("%s: Validate = %v, want malformed error", name, err)
+		}
+		if got := Message(r); got != "" {
+			t.Errorf("%s: Message = %q, want empty", name, got)
 		}
 	}
 }
