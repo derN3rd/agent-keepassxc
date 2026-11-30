@@ -19,3 +19,10 @@ func (f *Fake) Approve(_ context.Context, r Request) error {
 	f.Got = append(f.Got, r)
 	return f.Err
 }
+
+// Requests returns a copy of Got, safe while Approve may run.
+func (f *Fake) Requests() []Request {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]Request(nil), f.Got...)
+}

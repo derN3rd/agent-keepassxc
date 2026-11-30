@@ -253,3 +253,25 @@ func TestValidateWrappedLines(t *testing.T) {
 		t.Errorf("Message = %q, want empty", got)
 	}
 }
+
+// Wide characters (CJK, fullwidth, emoji) take about two columns, so a cwd
+// of them wraps to twice the lines of an ASCII one (I1).
+func TestValidateWideRunes(t *testing.T) {
+	bank := Item{Label: "Bank"}
+	for i := range 4 {
+		bank.Fields = append(bank.Fields, FieldBinding{Field: "password", Name: "P" + strconv.Itoa(i)})
+	}
+	req := func(cwd string) Request {
+		return Request{Kind: KindRead, Origin: "Claude Code (" + cwd + ")", Items: []Item{github, aws, bank}, TTL: 5 * time.Minute}
+	}
+	if err := Validate(req(strings.Repeat("a", 90))); err != nil {
+		t.Fatalf("90 ASCII runes: %v", err)
+	}
+	wide := req(strings.Repeat("ａ", 90)) // fullwidth "a"
+	if n := utf8.RuneCountInString(render(wide)); n > MaxMessageRunes {
+		t.Fatalf("test request has %d runes; it must fit the rune cap to test lines", n)
+	}
+	if err := Validate(wide); !errors.Is(err, ErrTooLong) {
+		t.Errorf("90 fullwidth runes: %v, want ErrTooLong", err)
+	}
+}

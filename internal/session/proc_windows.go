@@ -14,3 +14,6 @@ func PeerPID(*net.UnixConn) (int, error) { return 0, errUnsupported }
 
 // PeerUID is not supported on windows yet.
 func PeerUID(*net.UnixConn) (int, error) { return 0, errUnsupported }
+
+// ProcCwd is not supported on windows yet.
+func ProcCwd(int) (string, error) { return "", errUnsupported }

@@ -151,7 +151,7 @@ A **session** is one running agent instance. Grants and secrets belong to a sess
 - Every approval prompt shows where the request comes from:
   - the **agent** (e.g. Claude Code, Codex), detected from the session process's executable path and arguments;
   - the **host app** it runs in (e.g. T3 Code, Ghostty, VS Code), the first GUI app further up the process tree;
-  - the agent's **working directory** (usually the project).
+  - the agent's **working directory** (usually the project). The daemon reads the current directory of the calling `akpxc` process from the kernel (`proc_pidinfo` on macOS, `/proc/<pid>/cwd` on Linux); the request carries none. If it cannot be read, the prompt shows no directory (D30).
 
   Example: `Claude Code (T3 Code, ~/git/shop)`, or `Claude Code (~/git/shop)` without a host app. Unknown agents are shown as `unknown agent <process name> (pid <n>, <host app>, <cwd>)`, e.g. `unknown agent zsh (pid 42, ~/git/shop)`.
 - This is informational. A hostile agent can rename its executable, so the label is not a security boundary. The approval itself is (§7).
@@ -298,7 +298,7 @@ The agent must not be able to approve its own request: not by clicking, typing, 
 | Linux | `pkcheck --allow-user-interaction` for action `io.github.agentkeepassxc.approve` (`auth_self`, never `auth_self_keep`); request details passed via `--detail` and shown in the message | The polkit agent asks for the user's password or fingerprint (PAM / fprintd) |
 | Windows | `UserConsentVerifier.RequestVerificationAsync(message)` (Windows Hello) | Needs PIN, face, or fingerprint |
 
-The request summary (agent, entries, fields, env names, TTL, reason) is the prompt's message text. On macOS the multi-line reason is shown wrapped, as "akpxc is trying to <reason>" followed by "Enter the password for the user "<full name>" to continue with akpxc." The copy is therefore written to read naturally after "akpxc is trying to " (D21). macOS truncates the prompt text after about 22 wrapped lines (~470 characters, measured on macOS 27.2), so akpxc rejects requests whose prompt text would exceed 400 characters or about 20 wrapped lines (estimated at 26 characters per line, including the "akpxc is trying to " prefix) and asks the agent to split them (D22).
+The request summary (agent, entries, fields, env names, TTL, reason) is the prompt's message text. On macOS the multi-line reason is shown wrapped, as "akpxc is trying to <reason>" followed by "Enter the password for the user "<full name>" to continue with akpxc." The copy is therefore written to read naturally after "akpxc is trying to " (D21). macOS truncates the prompt text after about 22 wrapped lines (~470 characters, measured on macOS 27.2), so akpxc rejects requests whose prompt text would exceed 400 characters or about 20 wrapped lines (estimated at 26 columns per line, including the "akpxc is trying to " prefix; every non-ASCII character counts as two columns, because CJK, fullwidth and emoji characters are about twice as wide) and asks the agent to split them (D22).
 
 **Why not our own dialog window with a "do not capture" flag** (`NSWindow.sharingType = .none`, `SetWindowDisplayAffinity`)? Capture exclusion is not uniformly honoured by all capture APIs and offers no protection against clicking. A plain "Allow" button can be pressed by accessibility automation. OS user verification solves the actual problem, and since **prompts never contain secret values**, a screen recording of a prompt leaks nothing.
 
@@ -462,6 +462,7 @@ Homepage: static site on GitHub Pages from `site/`, no framework. Pages: landing
 | D26 | `setup` runs `db add` before `check` | The final check then reflects the new connection (§6.7) |
 | D27 | Search setting is optional; setup reports it as a warning, not a failure | It exposes entry metadata to any connected client; paths work without it (§6.2, §6.7) |
 | D28 | Path refs verified: refs with `keepassxc:`, `by-path/` or `by-uuid/` and paths over 60 characters are rejected; the entry KeePassXC returns must match the ref (UUID, or title and group name) | KeePassXC matches `by-path/` as a suffix, so a padded ref would fetch an entry other than the one the prompt names (§4.3, §6.3) |
+| D30 | The daemon reads the caller's cwd itself; non-ASCII characters count as two columns in the line estimate | A cwd sent in the request is whatever the client writes, and wide characters wrapped to more lines than estimated, pushing the TTL and reason out of the prompt (§5.2, §7.2) |
 
 ## 13. Open items and future work
 

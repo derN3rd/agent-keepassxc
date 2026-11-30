@@ -231,3 +231,28 @@ func TestProcStart(t *testing.T) {
 		t.Fatal("ProcStart of a nonexistent pid succeeded")
 	}
 }
+
+// The daemon reads the caller's cwd itself instead of trusting the request
+// (I1, D30).
+func TestProcCwd(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		if _, err := ProcCwd(os.Getpid()); err == nil {
+			t.Fatal("ProcCwd on windows succeeded")
+		}
+		return
+	}
+	want, err := os.Getwd()
+	if err == nil {
+		want, err = filepath.EvalSymlinks(want)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := ProcCwd(os.Getpid())
+	if err != nil || got != want {
+		t.Fatalf("ProcCwd = %q, %v; want %q", got, err, want)
+	}
+	if _, err := ProcCwd(1 << 30); err == nil {
+		t.Fatal("ProcCwd of a missing process succeeded")
+	}
+}

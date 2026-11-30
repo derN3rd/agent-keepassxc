@@ -13,12 +13,12 @@ import (
 
 // Req is one request to the daemon. It never holds a secret value.
 type Req struct {
-	Op                 string // search|env|unenv|list|status|secrets
-	Cwd, Query, Reason string
-	Bindings           []run.Binding
-	TTL                string // a Go duration such as "10m"; "" means the default
-	Names              []string
-	All                bool
+	Op            string // search|env|unenv|list|status|secrets
+	Query, Reason string
+	Bindings      []run.Binding
+	TTL           string // a Go duration such as "10m"; "" means the default
+	Names         []string
+	All           bool
 }
 
 // Resp is the daemon's answer. Exit is the CLI's exit code; Error is one

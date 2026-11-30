@@ -38,6 +38,7 @@ const (
 var (
 	peerUID   = session.PeerUID
 	procStart = session.ProcStart
+	procCwd   = session.ProcCwd
 )
 
 // Serve answers requests on ln until ctx ends. Only the user's own processes
@@ -178,14 +179,20 @@ func (sv *server) respond(ctx context.Context, c *net.UnixConn, accepted time.Ti
 		c.Read(make([]byte, 1))
 		cancel()
 	}()
-	return sv.dispatch(ctx, sess, pid, r)
+	// The prompt shows the client's cwd as the kernel reports it, never a
+	// string from the request (D30). Unknown means none.
+	cwd, err := procCwd(pid)
+	if err != nil {
+		cwd = ""
+	}
+	return sv.dispatch(ctx, sess, pid, cwd, r)
 }
 
-func (sv *server) dispatch(ctx context.Context, sess session.Session, pid int, r Req) Resp {
+func (sv *server) dispatch(ctx context.Context, sess session.Session, pid int, cwd string, r Req) Resp {
 	st := sv.st
 	switch r.Op {
 	case "search":
-		metas, err := st.Search(ctx, sess, r.Cwd, r.Query)
+		metas, err := st.Search(ctx, sess, cwd, r.Query)
 		if err != nil {
 			return errResp(err)
 		}
@@ -198,7 +205,7 @@ func (sv *server) dispatch(ctx context.Context, sess session.Session, pid int, r
 				return Resp{Exit: 2, Error: fmt.Sprintf("invalid --ttl %q; use a duration such as 10m", r.TTL)}
 			}
 		}
-		act, err := st.Env(ctx, sess, EnvRequest{Bindings: r.Bindings, TTL: ttl, Reason: r.Reason, Cwd: r.Cwd})
+		act, err := st.Env(ctx, sess, EnvRequest{Bindings: r.Bindings, TTL: ttl, Reason: r.Reason, Cwd: cwd})
 		if err != nil {
 			return errResp(err)
 		}
@@ -212,7 +219,7 @@ func (sv *server) dispatch(ctx context.Context, sess session.Session, pid int, r
 		return Resp{Active: st.List(sess)}
 	case "status":
 		s := &Status{
-			Origin:             sess.Origin(r.Cwd),
+			Origin:             sess.Origin(cwd),
 			SearchGrantExpires: st.GrantExpiry(sess),
 			Active:             st.List(sess),
 			AdminWarnings:      st.warnings,

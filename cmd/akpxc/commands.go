@@ -31,7 +31,6 @@ func usage(stderr io.Writer, msg string) int {
 // 0, the daemon's code, or 4 if the daemon cannot be reached. It prints the
 // error itself.
 func request(stderr io.Writer, r daemon.Req) (daemon.Resp, int) {
-	r.Cwd, _ = os.Getwd()
 	resp, err := call(context.Background(), r)
 	if err != nil {
 		// daemon.Call ends most errors with "; <next step>"; add one where it does not.

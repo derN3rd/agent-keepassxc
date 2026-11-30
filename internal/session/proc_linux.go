@@ -56,6 +56,9 @@ func procInfo(pid int) (Proc, error) {
 	return p, nil
 }
 
+// ProcCwd returns the current directory of pid.
+func ProcCwd(pid int) (string, error) { return os.Readlink("/proc/" + strconv.Itoa(pid) + "/cwd") }
+
 // parseStat returns ppid (field 4) and starttime (field 22) of a
 // /proc/<pid>/stat line. comm (field 2) may contain spaces and ')'.
 func parseStat(s string) (ppid int, start uint64, err error) {

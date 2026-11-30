@@ -72,7 +72,7 @@ func TestSearchOutput(t *testing.T) {
 	if out != want {
 		t.Fatalf("stdout %q", out)
 	}
-	if r := (*reqs)[0]; r.Op != "search" || r.Query != "git hub" || r.Cwd == "" {
+	if r := (*reqs)[0]; r.Op != "search" || r.Query != "git hub" {
 		t.Fatalf("req %+v", r)
 	}
 }

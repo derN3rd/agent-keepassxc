@@ -158,8 +158,15 @@ func TestListOverSocket(t *testing.T) {
 
 func TestEnvSearchStatusOverSocket(t *testing.T) {
 	st, s := newTestState(t)
+	// The daemon reads the client's cwd itself (D30).
+	setHook(t, &procCwd, func(pid int) (string, error) {
+		if pid != os.Getpid() {
+			return "", errors.New("not the client")
+		}
+		return "/tmp", nil
+	})
 	startServer(t, st, selfExe(t))
-	resp := call(t, Req{Op: "env", Cwd: "/tmp", Reason: "deploy", TTL: "2m", Bindings: []run.Binding{b("AWS_RC", awsUUID, "Recovery Code")}})
+	resp := call(t, Req{Op: "env", Reason: "deploy", TTL: "2m", Bindings: []run.Binding{b("AWS_RC", awsUUID, "Recovery Code")}})
 	if resp.Exit != 0 || names(resp.Active) != "AWS_RC" || time.Until(resp.Active[0].ExpiresAt) > 2*time.Minute {
 		t.Fatalf("env = exit %d %q, active %+v", resp.Exit, resp.Error, resp.Active)
 	}
@@ -167,12 +174,22 @@ func TestEnvSearchStatusOverSocket(t *testing.T) {
 	if resp.Exit != 0 || len(resp.Entries) != 1 || resp.Entries[0].Title != "AWS prod" {
 		t.Fatalf("search = exit %d %q, entries %+v", resp.Exit, resp.Error, resp.Entries)
 	}
-	resp = call(t, Req{Op: "status", Cwd: "/tmp"})
+	resp = call(t, Req{Op: "status"})
 	if resp.Exit != 0 || resp.Status == nil {
 		t.Fatalf("status = exit %d %q", resp.Exit, resp.Error)
 	}
 	if got := resp.Status; got.Origin != s.Origin("/tmp") || got.SearchGrantExpires.IsZero() || names(got.Active) != "AWS_RC,GH_PASS,GH_USER" || got.SkipApproval {
 		t.Fatalf("status = %+v", got)
+	}
+	if o := st.ap.(*approve.Fake).Requests()[1].Origin; o != s.Origin("/tmp") {
+		t.Fatalf("env prompt origin = %q", o)
+	}
+
+	// Without the client's cwd the origin has none; nothing the client
+	// sends replaces it.
+	setHook(t, &procCwd, func(int) (string, error) { return "", errors.New("gone") })
+	if resp = call(t, Req{Op: "status"}); resp.Status == nil || resp.Status.Origin != s.Origin("") {
+		t.Fatalf("status without cwd = %+v", resp.Status)
 	}
 }
 

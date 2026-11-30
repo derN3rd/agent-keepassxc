@@ -1,12 +1,14 @@
 package session
 
 // #include <libproc.h>
+// #include <sys/proc_info.h>
 import "C"
 
 import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"net"
 	"time"
 	"unsafe"
@@ -36,6 +38,17 @@ func procInfo(pid int) (Proc, error) {
 		p.Args = parseProcargs(b)
 	}
 	return p, nil
+}
+
+// ProcCwd returns the current directory of pid (the kernel's path, not
+// anything the process reports about itself).
+func ProcCwd(pid int) (string, error) {
+	var vi C.struct_proc_vnodepathinfo
+	n := C.proc_pidinfo(C.int(pid), C.PROC_PIDVNODEPATHINFO, 0, unsafe.Pointer(&vi), C.int(C.sizeof_struct_proc_vnodepathinfo))
+	if n != C.sizeof_struct_proc_vnodepathinfo {
+		return "", fmt.Errorf("current directory of process %d unknown", pid)
+	}
+	return C.GoString(&vi.pvi_cdir.vip_path[0]), nil
 }
 
 // parseProcargs returns the arguments from kern.procargs2: argc (int32), the

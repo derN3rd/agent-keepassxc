@@ -19,8 +19,8 @@ const (
 	MaxMessageRunes = 400
 	MaxPromptLines  = 20
 
-	macPrefix    = "akpxc is trying to " // macOS prepends this to the first line
-	runesPerLine = 26                    // conservative; measured ~28–30
+	macPrefix   = "akpxc is trying to " // macOS prepends this to the first line
+	colsPerLine = 26                    // conservative; measured ~28–30
 )
 
 // Per-part caps, applied before the length check. Longer text is cut with "…".
@@ -67,11 +67,20 @@ func Validate(r Request) error {
 	return nil
 }
 
-// wrappedLines estimates how many lines macOS needs to show text.
+// wrappedLines estimates how many lines macOS needs to show text. Every
+// non-ASCII rune counts as two columns: CJK, fullwidth and emoji take about
+// two, and overcounting the rest only rejects early.
 func wrappedLines(text string) int {
 	n := 0
 	for _, line := range strings.Split(text, "\n") {
-		n += max(1, (utf8.RuneCountInString(line)+runesPerLine-1)/runesPerLine)
+		cols := 0
+		for _, r := range line {
+			cols++
+			if r >= utf8.RuneSelf {
+				cols++
+			}
+		}
+		n += max(1, (cols+colsPerLine-1)/colsPerLine)
 	}
 	return n
 }
