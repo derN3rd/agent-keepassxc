@@ -198,11 +198,52 @@ func TestLoginsLocked(t *testing.T) {
 	if n := s.UnlockTriggers(); n != 1 {
 		t.Errorf("unlock triggers = %d, want 1", n)
 	}
+	// At most one unlock window per 10 seconds per connection.
 	if _, err := c.DatabaseEntries(ctx, []Association{a}); !errors.Is(err, ErrLocked) {
 		t.Fatalf("DatabaseEntries err = %v, want ErrLocked", err)
 	}
+	if n := s.UnlockTriggers(); n != 1 {
+		t.Errorf("unlock triggers = %d, want 1 (rate-limited)", n)
+	}
+	if _, err := dial(t, s).DatabaseEntries(ctx, []Association{a}); !errors.Is(err, ErrLocked) {
+		t.Fatalf("DatabaseEntries err = %v, want ErrLocked", err)
+	}
 	if n := s.UnlockTriggers(); n != 2 {
-		t.Errorf("unlock triggers = %d, want 2", n)
+		t.Errorf("unlock triggers = %d, want 2 (new connection)", n)
+	}
+}
+
+// Ready sends a real test-associate even on an associated connection, so it
+// sees a database locked since (D29).
+func TestReady(t *testing.T) {
+	s := kpxctest.New(t, testEntries)
+	a := setup(t, s)
+	c := dial(t, s)
+	if _, err := c.DatabaseEntries(ctx, []Association{a}); err != nil {
+		t.Fatal(err)
+	}
+	before := len(s.Requests())
+	if err := c.Ready(ctx, []Association{a}, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Requests()[before:]; !slices.Equal(got, []string{"test-associate"}) {
+		t.Fatalf("requests = %v, want one test-associate", got)
+	}
+	s.Locked = true
+	if err := c.Ready(ctx, []Association{a}, false); !errors.Is(err, ErrLocked) || s.UnlockTriggers() != 0 {
+		t.Fatalf("Ready(no unlock) = %v, triggers %d", err, s.UnlockTriggers())
+	}
+	for range 2 {
+		if err := c.Ready(ctx, []Association{a}, true); !errors.Is(err, ErrLocked) {
+			t.Fatalf("Ready locked = %v", err)
+		}
+	}
+	if n := s.UnlockTriggers(); n != 1 {
+		t.Fatalf("unlock triggers = %d, want 1", n)
+	}
+	s.Locked = false
+	if err := c.Ready(ctx, []Association{badAssoc()}, true); !errors.Is(err, ErrNotAssociated) {
+		t.Fatalf("Ready(bad association) = %v", err)
 	}
 }
 

@@ -37,6 +37,9 @@ var uuidRe = regexp.MustCompile(`^[0-9a-fA-F]{32}$`)
 
 // KeePass is what the State needs from KeePassXC.
 type KeePass interface {
+	// Ready checks with a fresh test-associate that KeePassXC is running,
+	// unlocked and connected; nil if it cannot tell quickly (busy).
+	Ready(ctx context.Context) error
 	DatabaseEntries(ctx context.Context) ([]kpxc.EntryMeta, error)
 	Logins(ctx context.Context, ref string) (kpxc.Entry, error)
 }
@@ -125,7 +128,14 @@ func (st *State) approve(ctx context.Context, r approve.Request, done func() boo
 
 // Search returns entries whose title or URL contains query (case-insensitive;
 // "" matches all). Without a live search grant it asks for approval first.
+// It lists the entries before the prompt, so a locked KeePassXC or one with
+// searching disabled fails without a prompt (D29); the list is returned
+// only after approval.
 func (st *State) Search(ctx context.Context, s session.Session, cwd, query string) ([]kpxc.EntryMeta, error) {
+	metas, err := st.kp.DatabaseEntries(ctx)
+	if err != nil {
+		return nil, err
+	}
 	if !st.hasGrant(s) {
 		r := approve.Request{Kind: approve.KindSearch, Origin: s.Origin(cwd), TTL: st.cfg.SearchGrant}
 		covered, err := st.approve(ctx, r, func() bool { return st.hasGrant(s) })
@@ -140,10 +150,6 @@ func (st *State) Search(ctx context.Context, s session.Session, cwd, query strin
 			st.get(s).grant = st.now().Add(st.cfg.SearchGrant)
 			st.mu.Unlock()
 		}
-	}
-	metas, err := st.kp.DatabaseEntries(ctx)
-	if err != nil {
-		return nil, err
 	}
 	q := strings.ToLower(query)
 	out := metas[:0]
@@ -172,6 +178,11 @@ func (st *State) Env(ctx context.Context, s session.Session, req EnvRequest) ([]
 	}
 	ttl, err := st.validate(req)
 	if err != nil {
+		return nil, err
+	}
+	// No prompt for a request KeePassXC cannot serve (D29). A lock during
+	// the prompt still fails in fetch.
+	if err := st.kp.Ready(ctx); err != nil {
 		return nil, err
 	}
 

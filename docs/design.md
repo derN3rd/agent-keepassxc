@@ -86,7 +86,7 @@ The flip side, stated plainly: **our own prompt can never be a hard boundary aga
 - **`associate`** shows KeePassXC's dialog. The returned `id` is the name the user typed; the inner reply also has `hash` (the database hash).
 - **`get-logins`** with URL `keepassxc://by-uuid/<32 hex>` or `keepassxc://by-path/<path>` selects exactly one entry (`BrowserService::shouldIncludeEntry`). The path is the group path below the root plus the title, joined by `/`, no leading slash (e.g. `Internet/GitHub`). Titles may contain `: `. KeePassXC matches with `url.endsWith("by-path/" + entry->path())` on the raw string, so `keepassxc://by-path/Harmless/x/by-path/Banking/Admin` selects `Banking/Admin`. `akpxc` therefore rejects refs containing `keepassxc:`, `by-path/` or `by-uuid/`, and checks that the returned entry is the one requested (D28).
 - **Deny and not found:** if the user clicks Deny in KeePassXC's access dialog, the reply is a success with `count: 0` and empty `entries` (not error 15). A nonexistent UUID gives error 15 ("No logins found") with no dialog. Both map to one error in `akpxc` (denied or not found).
-- **Locked database:** every request (`test-associate`, `get-database-entries`, `get-logins`) returns error 1 ("Database not opened") immediately. `"triggerUnlock": "true"` inside the encrypted message has no effect. In the **outer** (unencrypted) object of `test-associate` it makes KeePassXC show its unlock window, but the reply is still error 1 at once; it does not wait. So on error 1 `akpxc` sends one `test-associate` with the outer `triggerUnlock`, then fails with exit 4 and tells the agent to ask the user to unlock KeePassXC and retry.
+- **Locked database:** every request (`test-associate`, `get-database-entries`, `get-logins`) returns error 1 ("Database not opened") immediately. `"triggerUnlock": "true"` inside the encrypted message has no effect. In the **outer** (unencrypted) object of `test-associate` it makes KeePassXC show its unlock window, but the reply is still error 1 at once; it does not wait. So on error 1 `akpxc` sends one `test-associate` with the outer `triggerUnlock` (at most once per 10 seconds per connection, so a polling agent cannot keep raising the window), then fails with exit 4 and tells the agent to ask the user to unlock KeePassXC and retry.
 - **Access dialog**: for an entry not yet allowed, KeePassXC shows its access dialog, unless the user enabled "Always allow access" (`Browser/AlwaysAllowAccess`, default off) or previously ticked "Remember" for that entry and host.
 - **What `get-logins` returns per entry** (`BrowserService::prepareEntry`; reply shape `{count, entries, hash, id, success, version, nonce}`): `login`, `password`, `name`, `uuid`, `group`, `totp` (current code, if configured), `expired` (absent when the entry is not expired), and `stringFields` = a list of single-key objects, `[{"KPH: <name>": value}]`, **only custom attributes whose name starts with `KPH: `**, and only if "Return advanced string fields" is enabled (`Browser/SupportKphFields`, default on).
   - Consequence 1: **KeePassXC approves whole entries, not fields.** Field-level selection is done by `akpxc` (§6.3).
@@ -170,7 +170,8 @@ Prints the agent guide (`docs/agent-guide.md`, embedded into the binary with `go
 
 - First call in a session triggers an approval prompt: "*allow Claude Code (T3 Code, ~/git/shop) to search entry titles and URLs in KeePassXC for 5 minutes*" (macOS prepends "akpxc is trying to " and appends the final period, §7.2) After approval, searches are free for 5 minutes. After expiry, the next search prompts again.
 - Search is optional: it needs KeePassXC's "Allow limited access to all entries in connected databases" setting; without it, agents use entry paths (§6.3).
-- Fetches `get-database-entries`, filters locally (case-insensitive substring on title and URL), prints `uuid`, `title`, `url` (tab-separated, or JSON with `--json`).
+- Fetches `get-database-entries` **before** the prompt, so a locked or closed KeePassXC, or one with searching disabled, fails at once without a prompt (D29). The list is filtered and returned only after approval and dropped if the user denies.
+- Filters locally (case-insensitive substring on title and URL), prints `uuid`, `title`, `url` (tab-separated, or JSON with `--json`).
 
 **Why a grant instead of a prompt per search:** search results contain no secrets, and agents often refine queries. A prompt per search would train users to approve blindly, which hurts security more than a short grant.
 
@@ -187,6 +188,7 @@ Requests secrets and binds them to names for this session.
 
 **Flow for one call:**
 
+0. **Readiness check:** the daemon sends a fresh `test-associate` (never `get-logins`). If KeePassXC is not running, locked (the unlock window is shown), or not connected, the call fails with exit 4 and **no prompt** (D29). If another request is talking to KeePassXC for more than 500 ms, the check is skipped and that request reports any problem. A lock during the prompt still fails the `get-logins` afterwards with exit 4.
 1. The daemon resolves what to show for each entry **without releasing any secret**. For a UUID it shows title and URL from `get-database-entries` (no secrets, no KeePassXC dialog; the group is not available there). For a path it shows the path, which includes the group. If `get-database-entries` is disabled, the prompt shows the UUID only.
 2. **Approval prompt (ours, §7):** one prompt per `env` call, covering all entries and fields in it, for example:
 
@@ -462,6 +464,7 @@ Homepage: static site on GitHub Pages from `site/`, no framework. Pages: landing
 | D26 | `setup` runs `db add` before `check` | The final check then reflects the new connection (§6.7) |
 | D27 | Search setting is optional; setup reports it as a warning, not a failure | It exposes entry metadata to any connected client; paths work without it (§6.2, §6.7) |
 | D28 | Path refs verified: refs with `keepassxc:`, `by-path/` or `by-uuid/` and paths over 60 characters are rejected; the entry KeePassXC returns must match the ref (UUID, or title and group name) | KeePassXC matches `by-path/` as a suffix, so a padded ref would fetch an entry other than the one the prompt names (§4.3, §6.3) |
+| D29 | KeePassXC readiness is checked before the approval prompt (`test-associate` for `env`, `get-database-entries` for `search`) | The user should not approve a request that then fails because KeePassXC is locked or searching is off (§6.2, §6.3) |
 | D30 | The daemon reads the caller's cwd itself; non-ASCII characters count as two columns in the line estimate | A cwd sent in the request is whatever the client writes, and wide characters wrapped to more lines than estimated, pushing the TTL and reason out of the prompt (§5.2, §7.2) |
 
 ## 13. Open items and future work

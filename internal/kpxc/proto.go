@@ -46,9 +46,10 @@ type Conn struct {
 	pub, priv  *[32]byte
 	server     *[32]byte // KeePassXC's session key, set by ChangePublicKeys
 	clientID   string
-	version    string // KeePassXC version from change-public-keys
-	associated bool   // test-associate or associate succeeded on this connection
-	broken     bool   // an earlier exchange failed; the stream may be out of sync
+	version    string    // KeePassXC version from change-public-keys
+	associated bool      // test-associate or associate succeeded on this connection
+	broken     bool      // an earlier exchange failed; the stream may be out of sync
+	unlockAt   time.Time // when this connection last asked for the unlock window
 }
 
 // NewConn wraps c with a fresh session key pair and a random 24-byte client ID.

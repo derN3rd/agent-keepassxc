@@ -99,11 +99,37 @@ func (c *Conn) ensureAssociated(ctx context.Context, assocs []Association) error
 	return err
 }
 
+// Ready runs test-associate with each association until one succeeds,
+// ignoring the cached state, so it sees a database locked since the last
+// request. With unlock, a locked database also gets the unlock window.
+// It never sends get-logins.
+func (c *Conn) Ready(ctx context.Context, assocs []Association, unlock bool) error {
+	c.associated = false
+	err := c.ensureAssociated(ctx, assocs)
+	if unlock && errors.Is(err, ErrLocked) {
+		c.triggerUnlock(ctx, assocs)
+	}
+	return err
+}
+
+// unlockEvery limits the unlock window to one per connection in this
+// time, so a polling agent cannot keep raising it.
+const unlockEvery = 10 * time.Second
+
+// triggerUnlock sends one test-associate with the outer "triggerUnlock", so
+// KeePassXC shows its unlock window (the reply is error 1 anyway).
+func (c *Conn) triggerUnlock(ctx context.Context, assocs []Association) {
+	if len(assocs) == 0 || !c.unlockAt.IsZero() && time.Since(c.unlockAt) < unlockEvery {
+		return
+	}
+	c.unlockAt = time.Now()
+	_, _ = c.RequestOuter(ctx, "test-associate", assocKey(assocs[0]), map[string]any{"triggerUnlock": "true"})
+}
+
 // request runs action after ensureAssociated. If KeePassXC answers error 8
 // although the association was cached, it tests again and retries once.
-// On a locked database it sends one test-associate with the outer
-// "triggerUnlock" so KeePassXC shows its unlock window (the reply is still
-// error 1), then returns ErrLocked.
+// On a locked database it asks for the unlock window (triggerUnlock), then
+// returns ErrLocked.
 func (c *Conn) request(ctx context.Context, assocs []Association, action string, payload map[string]any) (map[string]any, error) {
 	var r map[string]any
 	var err error
@@ -121,8 +147,8 @@ func (c *Conn) request(ctx context.Context, assocs []Association, action string,
 	if errors.Is(err, ErrLocked) || errors.Is(err, ErrNotAssociated) {
 		c.associated = false // test again next time
 	}
-	if errors.Is(err, ErrLocked) && len(assocs) > 0 {
-		_, _ = c.RequestOuter(ctx, "test-associate", assocKey(assocs[0]), map[string]any{"triggerUnlock": "true"}) // reply is error 1 anyway
+	if errors.Is(err, ErrLocked) {
+		c.triggerUnlock(ctx, assocs)
 	}
 	return r, err
 }

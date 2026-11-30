@@ -28,6 +28,8 @@ type fakeKP struct {
 	entries    map[string]map[string]string // ref -> field -> value
 	metas      []kpxc.EntryMeta
 	metasErr   error
+	readyErr   error
+	readyCalls int
 	denyLogins bool
 	failRef    string      // Logins for this ref fails
 	impostor   *kpxc.Entry // if set, Logins answers with this entry's UUID, title and group
@@ -57,6 +59,13 @@ func (k *fakeKP) DatabaseEntries(context.Context) ([]kpxc.EntryMeta, error) {
 		return nil, k.metasErr
 	}
 	return append([]kpxc.EntryMeta(nil), k.metas...), nil
+}
+
+func (k *fakeKP) Ready(context.Context) error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.readyCalls++
+	return k.readyErr
 }
 
 func (k *fakeKP) Logins(_ context.Context, ref string) (kpxc.Entry, error) {
@@ -192,11 +201,8 @@ func TestSearchGrant(t *testing.T) {
 func TestSearchDenied(t *testing.T) {
 	f := setup(t, config.Defaults())
 	f.ap.Err = approve.ErrDenied
-	if _, err := f.st.Search(context.Background(), sessA, "", "git"); !errors.Is(err, approve.ErrDenied) {
-		t.Fatalf("err = %v", err)
-	}
-	if f.kp.metaCalls != 0 {
-		t.Fatal("DatabaseEntries called before approval")
+	if got, err := f.st.Search(context.Background(), sessA, "", "git"); !errors.Is(err, approve.ErrDenied) || got != nil {
+		t.Fatalf("got %d entries, err = %v", len(got), err)
 	}
 	if !f.st.Empty() {
 		t.Fatal("grant stored after denial")
@@ -825,5 +831,38 @@ func TestWrongEntryReturned(t *testing.T) {
 	f.kp.impostor = &kpxc.Entry{Title: "a/b", Group: "CI"}
 	if _, err := f.st.Env(context.Background(), sessA, EnvRequest{Bindings: []run.Binding{b("P", "Work/CI/a/b", "password")}}); err != nil {
 		t.Fatalf("slash in title: %v", err)
+	}
+}
+
+// TestNotReadyNoPrompt: a locked, closed or unconnected KeePassXC fails
+// before the approval prompt, so the user never approves a request that
+// cannot be served (D29).
+func TestNotReadyNoPrompt(t *testing.T) {
+	for _, kerr := range []error{kpxc.ErrLocked, kpxc.ErrNotRunning, kpxc.ErrNotAssociated} {
+		f := setup(t, config.Defaults())
+		f.kp.readyErr = kerr
+		_, err := f.st.Env(context.Background(), sessA, EnvRequest{Bindings: []run.Binding{b("P", ghUUID, "password")}})
+		if !errors.Is(err, kerr) || errResp(err).Exit != 4 {
+			t.Fatalf("env with %v: err = %v", kerr, err)
+		}
+		if f.approvals() != 0 || len(f.kp.loginCalls) != 0 || !f.st.Empty() {
+			t.Fatalf("env with %v: approvals=%d logins=%d", kerr, f.approvals(), len(f.kp.loginCalls))
+		}
+
+		f = setup(t, config.Defaults())
+		f.kp.metasErr = kerr
+		if _, err := f.st.Search(context.Background(), sessA, "", "git"); !errors.Is(err, kerr) || f.approvals() != 0 || !f.st.Empty() {
+			t.Fatalf("search with %v: err = %v, approvals = %d", kerr, err, f.approvals())
+		}
+	}
+	// Searching disabled in KeePassXC: no prompt for a search that cannot work.
+	f := setup(t, config.Defaults())
+	f.kp.metasErr = kpxc.ErrEntriesDisabled
+	if _, err := f.st.Search(context.Background(), sessA, "", "git"); !errors.Is(err, kpxc.ErrEntriesDisabled) || f.approvals() != 0 {
+		t.Fatalf("search disabled: err = %v, approvals = %d", err, f.approvals())
+	}
+	// Env still works with labels unavailable (a UUID label instead).
+	if _, err := f.st.Env(context.Background(), sessA, EnvRequest{Bindings: []run.Binding{b("P", ghUUID, "password")}}); err != nil || f.kp.readyCalls != 1 {
+		t.Fatalf("env with search disabled: err = %v, ready calls %d", err, f.kp.readyCalls)
 	}
 }

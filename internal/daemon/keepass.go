@@ -63,27 +63,26 @@ func (k *keePass) Logins(ctx context.Context, ref string) (e kpxc.Entry, err err
 	return e, err
 }
 
+// Ready checks before an approval prompt that KeePassXC runs, is unlocked
+// and knows akpxc (D29), and shows the unlock window if it is locked. If
+// another call holds KeePassXC for more than probeWait, it returns nil:
+// that call reports any problem.
+func (k *keePass) Ready(ctx context.Context) error {
+	busy, err := k.check(ctx, true)
+	if busy {
+		return ctx.Err()
+	}
+	return err
+}
+
 // Probe reports KeePassXC's state for status: "connected", "locked", "not
 // running", "not set up", "busy", or an error text. It never makes
 // KeePassXC show its unlock window.
 func (k *keePass) Probe(ctx context.Context) string {
-	wctx, cancel := context.WithTimeout(ctx, probeWait)
-	err := k.acquire(wctx)
-	cancel()
-	if err != nil {
-		return "busy" // a request waits for KeePassXC, maybe on its dialog
-	}
-	defer k.release()
-	err = k.run(ctx, probeTimeout, func(ctx context.Context, c *kpxc.Conn, as []kpxc.Association) error {
-		err := kpxc.ErrNotAssociated
-		for _, a := range as {
-			if err = c.TestAssociate(ctx, a); !errors.Is(err, kpxc.ErrNotAssociated) {
-				return err
-			}
-		}
-		return err
-	})
+	busy, err := k.check(ctx, false)
 	switch {
+	case busy:
+		return "busy" // a request waits for KeePassXC, maybe on its dialog
 	case err == nil:
 		return "connected"
 	case errors.Is(err, kpxc.ErrLocked):
@@ -95,6 +94,21 @@ func (k *keePass) Probe(ctx context.Context) string {
 	default:
 		return err.Error()
 	}
+}
+
+// check runs a fresh test-associate unless the slot stays taken for
+// probeWait (busy).
+func (k *keePass) check(ctx context.Context, unlock bool) (busy bool, err error) {
+	wctx, cancel := context.WithTimeout(ctx, probeWait)
+	err = k.acquire(wctx)
+	cancel()
+	if err != nil {
+		return true, nil
+	}
+	defer k.release()
+	return false, k.run(ctx, probeTimeout, func(ctx context.Context, c *kpxc.Conn, as []kpxc.Association) error {
+		return c.Ready(ctx, as, unlock)
+	})
 }
 
 // do waits for the slot (as long as ctx allows), then runs f.

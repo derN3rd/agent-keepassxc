@@ -493,9 +493,15 @@ func TestKeePassAdapter(t *testing.T) {
 		if dials != 0 {
 			t.Fatalf("dials = %d, want 0 (connection reused)", dials)
 		}
+		if err := kp.Ready(ctx); err != nil {
+			t.Fatalf("Ready = %v", err)
+		}
 		srv1.Locked = true
 		if got := kp.Probe(ctx); got != "locked" || srv1.UnlockTriggers() != 0 {
 			t.Fatalf("Probe locked = %q, unlock triggers %d", got, srv1.UnlockTriggers())
+		}
+		if err := kp.Ready(ctx); !errors.Is(err, kpxc.ErrLocked) || srv1.UnlockTriggers() != 1 {
+			t.Fatalf("Ready locked = %v, unlock triggers %d", err, srv1.UnlockTriggers())
 		}
 		if _, err := kp.Logins(ctx, ghUUID); !errors.Is(err, kpxc.ErrLocked) {
 			t.Fatalf("Logins locked: err = %v", err)
@@ -527,6 +533,9 @@ func TestKeePassAdapter(t *testing.T) {
 	}
 	if _, err := kp.DatabaseEntries(ctx); !errors.Is(err, kpxc.ErrNotRunning) {
 		t.Fatalf("not running: err = %v", err)
+	}
+	if err := kp.Ready(ctx); !errors.Is(err, kpxc.ErrNotRunning) {
+		t.Fatalf("Ready not running: err = %v", err)
 	}
 }
 
@@ -600,6 +609,11 @@ func TestKeePassSlot(t *testing.T) {
 	}
 	if d := time.Since(t0); d > 2*time.Second {
 		t.Fatalf("Probe took %v", d)
+	}
+	// Ready skips the check when KeePassXC is busy; the waiting call reports.
+	t0 = time.Now()
+	if err := kp.Ready(context.Background()); err != nil || time.Since(t0) > 2*time.Second {
+		t.Fatalf("Ready while busy = %v after %v", err, time.Since(t0))
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())

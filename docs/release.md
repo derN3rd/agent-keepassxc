@@ -30,7 +30,7 @@ Run this by hand before every release.
 8. **Agent exit drops secrets.** In an agent session (e.g. a new Claude Code session) run the `env` from item 4, then exit that session. In a new session run `akpxc status`.
    Expect: no secret names listed.
 9. **KeePassXC locked.** Lock the database, then run `akpxc env U=<uuid of A>:username --reason test`.
-   Expect: exit 4, and KeePassXC shows its unlock window. Unlock it afterwards.
+   Expect: exit 4, no akpxc prompt, and KeePassXC shows its unlock window. Unlock it afterwards.
 10. **Request too long.** Request 6 entries in one call: `akpxc env A=<uuid A>:password B=<uuid B>:password … F=<uuid F>:password --reason test` (use long entry titles if it still fits).
     Expect: exit 2 with a message telling you to split the request. No prompt appears.
 11. **Claude Code sandbox.** Run `akpxc setup sandbox claude`, add the printed setting to `~/.claude/settings.json`, restart Claude Code, and run `akpxc search A` from it.
