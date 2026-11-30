@@ -84,7 +84,7 @@ The flip side, stated plainly: **our own prompt can never be a hard boundary aga
 - **Association**: the client sends an identification public key; KeePassXC asks the user to name the connection and returns a database ID. Note: only the *public* identification key is checked, and it is also stored in the database's custom data. Possession of the association data is therefore **not** a strong secret (see §8).
 - **`get-database-entries`** (2.8.0+): returns `title`, `uuid`, `url` of all entries (recycle bin excluded). No passwords. **No KeePassXC dialog.** Disabled by default; the user must enable "Allow limited access to all entries in connected databases (ignores site access restrictions)" in KeePassXC → Settings → Browser Integration → Advanced (`Browser/AllowGetDatabaseEntriesRequest`). With the setting off the reply is error 19 ("Access to all entries is denied"). On success the inner object has `entries: [{title, url, uuid}]`; `uuid` is 32 lower-case hex characters. No group. Source: `src/browser/BrowserAction.cpp`, `BrowserService::getDatabaseEntries`.
 - **`associate`** shows KeePassXC's dialog. The returned `id` is the name the user typed; the inner reply also has `hash` (the database hash).
-- **`get-logins`** with URL `keepassxc://by-uuid/<32 hex>` or `keepassxc://by-path/<path>` selects exactly one entry (`BrowserService::shouldIncludeEntry`). The path is the group path below the root plus the title, joined by `/`, no leading slash (e.g. `Internet/GitHub`). Titles may contain `: `.
+- **`get-logins`** with URL `keepassxc://by-uuid/<32 hex>` or `keepassxc://by-path/<path>` selects exactly one entry (`BrowserService::shouldIncludeEntry`). The path is the group path below the root plus the title, joined by `/`, no leading slash (e.g. `Internet/GitHub`). Titles may contain `: `. KeePassXC matches with `url.endsWith("by-path/" + entry->path())` on the raw string, so `keepassxc://by-path/Harmless/x/by-path/Banking/Admin` selects `Banking/Admin`. `akpxc` therefore rejects refs containing `keepassxc:`, `by-path/` or `by-uuid/`, and checks that the returned entry is the one requested (D28).
 - **Deny and not found:** if the user clicks Deny in KeePassXC's access dialog, the reply is a success with `count: 0` and empty `entries` (not error 15). A nonexistent UUID gives error 15 ("No logins found") with no dialog. Both map to one error in `akpxc` (denied or not found).
 - **Locked database:** every request (`test-associate`, `get-database-entries`, `get-logins`) returns error 1 ("Database not opened") immediately. `"triggerUnlock": "true"` inside the encrypted message has no effect. In the **outer** (unencrypted) object of `test-associate` it makes KeePassXC show its unlock window, but the reply is still error 1 at once; it does not wait. So on error 1 `akpxc` sends one `test-associate` with the outer `triggerUnlock`, then fails with exit 4 and tells the agent to ask the user to unlock KeePassXC and retry.
 - **Access dialog**: for an entry not yet allowed, KeePassXC shows its access dialog, unless the user enabled "Always allow access" (`Browser/AlwaysAllowAccess`, default off) or previously ticked "Remember" for that entry and host.
@@ -178,7 +178,7 @@ Prints the agent guide (`docs/agent-guide.md`, embedded into the binary with `go
 
 Requests secrets and binds them to names for this session.
 
-- `REF` is an entry UUID (from `search`) or an entry path (`/Group/Title`; `keepassxc://by-path/`). Paths work without a search grant.
+- `REF` is an entry UUID (from `search`) or an entry path (`/Group/Title`, sent as `keepassxc://by-path/Group/Title`). Paths work without a search grant. A ref containing `keepassxc:`, `by-path/` or `by-uuid/` is a usage error (exit 2), and so is a path longer than 60 characters: the prompt never cuts a path, because the cut would hide the title (D28).
 - `FIELD` is `username`, `password`, `totp`, or the name of a custom attribute **without** the `KPH: ` prefix (e.g. `Recovery Code`; quote it).
 - `NAME` must match `^[A-Z_][A-Z0-9_]*$` and must not shadow critical variables (`PATH`, `HOME`, `LD_*`, `DYLD_*`, …).
 - `--ttl` defaults to `5m`. The maximum is `60m` (configurable only in the admin config, §7.3). The TTL is absolute from approval. Use does not extend it, so a busy agent loop cannot keep a secret alive forever.
@@ -207,8 +207,9 @@ Requests secrets and binds them to names for this session.
 
    macOS shows this after "akpxc is trying to " (§7.2). This is where you deny a request that asks for more fields than needed (e.g. a recovery code when username and password suffice).
 3. **KeePassXC access dialog:** `get-logins` per entry. KeePassXC shows its own dialog unless the entry is remembered (§8.2 explains why we keep this second step).
-4. The daemon keeps **only the requested fields** and discards the rest of the response immediately.
-5. If a requested field does not exist, the call fails and lists the entry's available field **names** (never values).
+4. The daemon checks that KeePassXC returned the requested entry: the same UUID, or for a path the same title and group name. Otherwise it zeroes the reply, stores nothing, and fails with exit 1 (D28).
+5. The daemon keeps **only the requested fields** and discards the rest of the response immediately.
+6. If a requested field does not exist, the call fails and lists the entry's available field **names** (never values).
 
 Output: `GH_USER, GH_PASS set for 5m (values hidden)`.
 
@@ -460,6 +461,7 @@ Homepage: static site on GitHub Pages from `site/`, no framework. Pages: landing
 | D25 | One daemon per user via `flock` on `daemon.lock` next to the socket; only the lock holder removes a stale socket | Two daemons starting together (fallback race) cannot unlink each other's socket (§5.1.1) |
 | D26 | `setup` runs `db add` before `check` | The final check then reflects the new connection (§6.7) |
 | D27 | Search setting is optional; setup reports it as a warning, not a failure | It exposes entry metadata to any connected client; paths work without it (§6.2, §6.7) |
+| D28 | Path refs verified: refs with `keepassxc:`, `by-path/` or `by-uuid/` and paths over 60 characters are rejected; the entry KeePassXC returns must match the ref (UUID, or title and group name) | KeePassXC matches `by-path/` as a suffix, so a padded ref would fetch an entry other than the one the prompt names (§4.3, §6.3) |
 
 ## 13. Open items and future work
 

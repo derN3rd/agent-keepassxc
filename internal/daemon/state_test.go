@@ -29,7 +29,8 @@ type fakeKP struct {
 	metas      []kpxc.EntryMeta
 	metasErr   error
 	denyLogins bool
-	failRef    string // Logins for this ref fails
+	failRef    string      // Logins for this ref fails
+	impostor   *kpxc.Entry // if set, Logins answers with this entry's UUID, title and group
 	metaCalls  int
 	loginCalls []string
 	handedOut  [][]byte
@@ -72,7 +73,15 @@ func (k *fakeKP) Logins(_ context.Context, ref string) (kpxc.Entry, error) {
 	if !ok {
 		return kpxc.Entry{}, kpxc.ErrDeniedOrNotFound
 	}
-	e := kpxc.Entry{UUID: ref, Title: "t", Fields: map[string][]byte{}}
+	// The entry KeePassXC would return: the one ref names, unless impostor.
+	e := kpxc.Entry{UUID: ref, Title: ref, Fields: map[string][]byte{}}
+	if i := strings.LastIndex(ref, "/"); i >= 0 {
+		g := ref[:i]
+		e.Title, e.Group = ref[i+1:], g[strings.LastIndex(g, "/")+1:]
+	}
+	if k.impostor != nil {
+		e.UUID, e.Title, e.Group = k.impostor.UUID, k.impostor.Title, k.impostor.Group
+	}
 	for f, v := range src {
 		b := []byte(v)
 		k.handedOut = append(k.handedOut, b)
@@ -742,5 +751,79 @@ func TestApproveCovered(t *testing.T) {
 	covered, err = f.st.approve(context.Background(), r, func() bool { return false })
 	if err != nil || covered || f.approvals() != 1 {
 		t.Fatalf("covered = %v, err = %v, approvals = %d", covered, err, f.approvals())
+	}
+}
+
+// TestPathRefInjection: KeePassXC matches by-path refs with endsWith, so
+// "X/by-path/Banking/Admin" would fetch Banking/Admin while the prompt shows
+// the padded string. Such refs are usage errors before any prompt (C1).
+func TestPathRefInjection(t *testing.T) {
+	for _, ref := range []string{
+		"Harmless/" + strings.Repeat("x", 30) + "/by-path/Internet/GitHub",
+		"X/by-uuid/" + ghUUID,
+		"keepassxc://by-path/Internet/GitHub",
+		"X/BY-PATH/Internet/GitHub",
+		"KeePassXC:Internet/GitHub",
+	} {
+		f := setup(t, config.Defaults())
+		_, err := f.st.Env(context.Background(), sessA, EnvRequest{Bindings: []run.Binding{b("P", ref, "password")}})
+		if !errors.Is(err, ErrUsage) || f.approvals() != 0 || len(f.kp.loginCalls) != 0 || f.kp.metaCalls != 0 {
+			t.Fatalf("%q: err=%v approvals=%d logins=%d", ref, err, f.approvals(), len(f.kp.loginCalls))
+		}
+	}
+}
+
+// TestLongPathRejected: a path label is never cut, so the prompt cannot hide
+// its end (the title).
+func TestLongPathRejected(t *testing.T) {
+	f := setup(t, config.Defaults())
+	long := strings.Repeat("g", approve.MaxLabel-len("/GitHub")+1) + "/GitHub" // one rune over
+	_, err := f.st.Env(context.Background(), sessA, EnvRequest{Bindings: []run.Binding{b("P", long, "password")}})
+	if !errors.Is(err, ErrUsage) || !strings.Contains(err.Error(), "entry path too long for the approval prompt; use the entry's UUID from 'akpxc search'") || f.approvals() != 0 {
+		t.Fatalf("err=%v approvals=%d", err, f.approvals())
+	}
+	f.kp.entries[long[1:]] = map[string]string{"password": "x"}
+	if _, err := f.st.Env(context.Background(), sessA, EnvRequest{Bindings: []run.Binding{b("P", long[1:], "password")}}); err != nil {
+		t.Fatalf("path of exactly %d runes: %v", approve.MaxLabel, err)
+	}
+	if l := f.ap.Got[0].Items[0].Label; l != long[1:] {
+		t.Fatalf("label = %q", l)
+	}
+}
+
+// TestWrongEntryReturned: the reply must be the entry the user approved.
+func TestWrongEntryReturned(t *testing.T) {
+	for name, c := range map[string]struct {
+		ref      string
+		impostor kpxc.Entry
+	}{
+		"path title":  {"Internet/GitHub", kpxc.Entry{UUID: awsUUID, Title: "Admin", Group: "Internet"}},
+		"path group":  {"Internet/GitHub", kpxc.Entry{UUID: awsUUID, Title: "GitHub", Group: "Banking"}},
+		"uuid":        {ghUUID, kpxc.Entry{UUID: awsUUID, Title: "GitHub", Group: "Internet"}},
+		"root title":  {"GitHub", kpxc.Entry{UUID: awsUUID, Title: "Admin"}},
+		"empty title": {"Internet/GitHub", kpxc.Entry{UUID: awsUUID, Group: "Internet"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := setup(t, config.Defaults())
+			f.kp.entries["GitHub"] = f.kp.entries[ghUUID]
+			f.kp.impostor = &c.impostor
+			_, err := f.st.Env(context.Background(), sessA, EnvRequest{Bindings: []run.Binding{b("U", ghUUID, "username"), b("P", c.ref, "password")}})
+			if err == nil || !strings.Contains(err.Error(), "KeePassXC returned a different entry than requested; nothing was stored") {
+				t.Fatalf("err = %v", err)
+			}
+			if r := errResp(err); r.Exit != 1 {
+				t.Fatalf("exit = %d", r.Exit)
+			}
+			if !f.st.Empty() || f.kp.notZeroed() != 0 {
+				t.Fatalf("stored or not zeroed: empty=%v notZeroed=%d", f.st.Empty(), f.kp.notZeroed())
+			}
+		})
+	}
+	// Titles and groups may contain "/": the reply only has to fit the ref.
+	f := setup(t, config.Defaults())
+	f.kp.entries["Work/CI/a/b"] = map[string]string{"password": "x"}
+	f.kp.impostor = &kpxc.Entry{Title: "a/b", Group: "CI"}
+	if _, err := f.st.Env(context.Background(), sessA, EnvRequest{Bindings: []run.Binding{b("P", "Work/CI/a/b", "password")}}); err != nil {
+		t.Fatalf("slash in title: %v", err)
 	}
 }

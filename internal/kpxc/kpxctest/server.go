@@ -352,7 +352,10 @@ func (s *Server) logins(in map[string]any) (map[string]any, int) {
 		if e.Group != "" {
 			p = e.Group + "/" + e.Title
 		}
-		if url == "keepassxc://by-uuid/"+e.UUID || url == "keepassxc://by-path/"+p {
+		// Like BrowserService::shouldIncludeEntry: a suffix match, so a
+		// padded "X/by-path/Group/Title" selects Group/Title.
+		if strings.HasPrefix(url, "keepassxc://by-uuid/") && strings.HasSuffix(url, "by-uuid/"+e.UUID) ||
+			strings.HasPrefix(url, "keepassxc://by-path/") && strings.HasSuffix(url, "by-path/"+p) {
 			found = &s.entries[i]
 			break
 		}

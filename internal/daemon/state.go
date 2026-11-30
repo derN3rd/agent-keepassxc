@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/derN3rd/agent-keepassxc/internal/approve"
 	"github.com/derN3rd/agent-keepassxc/internal/config"
@@ -258,6 +259,15 @@ func (st *State) validate(req EnvRequest) (time.Duration, error) {
 		if b.Ref == "" || b.Field == "" {
 			return 0, fmt.Errorf("%w: %s: REF and FIELD must not be empty", ErrUsage, b.Name)
 		}
+		if r := strings.ToLower(b.Ref); strings.Contains(r, "keepassxc:") || strings.Contains(r, "by-path/") || strings.Contains(r, "by-uuid/") {
+			// KeePassXC matches "by-path/"+path as a suffix: a padded ref
+			// would fetch another entry than the prompt names (D28).
+			return 0, fmt.Errorf("%w: %s: REF must be an entry UUID or a Group/Title path without \"keepassxc:\", \"by-path/\" or \"by-uuid/\"; ask the user for the entry path", ErrUsage, b.Name)
+		}
+		if !uuidRe.MatchString(b.Ref) && utf8.RuneCountInString(b.Ref) > approve.MaxLabel {
+			// A path label is never cut: the cut would hide the title.
+			return 0, fmt.Errorf("%w: %s: entry path too long for the approval prompt; use the entry's UUID from 'akpxc search'", ErrUsage, b.Name)
+		}
 		if seen[b.Name] {
 			return 0, fmt.Errorf("%w: name %s given twice; use each name once", ErrUsage, b.Name)
 		}
@@ -313,6 +323,9 @@ func (st *State) fetch(ctx context.Context, refs []string, byRef map[string][]ru
 		if err == nil {
 			err = ctx.Err()
 		}
+		if err == nil && !sameEntry(ref, e) {
+			err = errWrongEntry
+		}
 		for _, b := range byRef[ref] {
 			if err != nil {
 				break
@@ -332,6 +345,26 @@ func (st *State) fetch(ctx context.Context, refs []string, byRef map[string][]ru
 		}
 	}
 	return vals, nil
+}
+
+var errWrongEntry = errors.New("KeePassXC returned a different entry than requested; nothing was stored; tell the user")
+
+// sameEntry reports whether e is the entry ref names (D28): the UUID, or for
+// a path the title as its end and the group name just before it. Titles and
+// group names may themselves contain "/".
+func sameEntry(ref string, e kpxc.Entry) bool {
+	if uuidRe.MatchString(ref) {
+		return strings.EqualFold(e.UUID, ref)
+	}
+	parent, ok := strings.CutSuffix(ref, e.Title)
+	if !ok || e.Title == "" {
+		return false
+	}
+	if parent == "" {
+		return true // root group; KeePassXC names it as it likes
+	}
+	parent, ok = strings.CutSuffix(parent, "/")
+	return ok && e.Group != "" && (parent == e.Group || strings.HasSuffix(parent, "/"+e.Group))
 }
 
 // fieldNames lists names only: username, password, totp, then custom

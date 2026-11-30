@@ -168,6 +168,21 @@ func TestLoginsByPath(t *testing.T) {
 	}
 }
 
+// The fake matches like KeePassXC 2.8 (url.endsWith("by-path/" + path)), so
+// a padded path fetches another entry than it names. The daemon rejects such
+// refs and checks the reply (D28); this test pins the fake's behaviour.
+func TestLoginsPathSuffixMatch(t *testing.T) {
+	s := kpxctest.New(t, testEntries)
+	a := setup(t, s)
+	e, err := dial(t, s).Logins(ctx, "Harmless/pad/by-path/Internet/GitHub", []Association{a})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.Title != "GitHub" || e.Group != "Internet" {
+		t.Fatalf("entry = {Title:%q Group:%q}, want the GitHub entry", e.Title, e.Group)
+	}
+}
+
 func TestLoginsLocked(t *testing.T) {
 	s := kpxctest.New(t, testEntries)
 	a := setup(t, s)

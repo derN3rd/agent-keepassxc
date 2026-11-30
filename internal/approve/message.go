@@ -24,9 +24,11 @@ const (
 )
 
 // Per-part caps, applied before the length check. Longer text is cut with "…".
+// MaxLabel is exported so the daemon can reject entry paths that would be
+// cut: a path label must show its end, the title.
 const (
 	maxOrigin = 100
-	maxLabel  = 60
+	MaxLabel  = 60
 	maxField  = 40
 	maxName   = 64
 	maxReason = 100
@@ -93,7 +95,7 @@ func render(r Request) string {
 	var b strings.Builder
 	b.WriteString("allow " + origin + " to read these KeePassXC fields for " + duration(r.TTL) + ":\n")
 	for _, it := range r.Items {
-		b.WriteString("\n" + capped(it.Label, maxLabel))
+		b.WriteString("\n" + capped(it.Label, MaxLabel))
 		for _, f := range it.Fields {
 			b.WriteString("\n   " + capped(f.Field, maxField) + " as " + capped(f.Name, maxName))
 		}
