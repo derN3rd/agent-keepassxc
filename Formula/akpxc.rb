@@ -4,7 +4,7 @@ class Akpxc < Formula
   license "MIT"
 
   head do
-    url "https://github.com/derN3rd/agent-keepassxc.git", branch: "main"
+    url "https://github.com/derN3rd/agent-keepassxc.git", branch: "master"
     depends_on "go" => :build
   end
 

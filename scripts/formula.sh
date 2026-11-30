@@ -31,7 +31,7 @@ class Akpxc < Formula
   homepage "https://github.com/derN3rd/agent-keepassxc"
 $stable
   head do
-    url "https://github.com/derN3rd/agent-keepassxc.git", branch: "main"
+    url "https://github.com/derN3rd/agent-keepassxc.git", branch: "master"
     depends_on "go" => :build
   end
 
