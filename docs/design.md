@@ -246,10 +246,9 @@ Every byte covered by any match is redacted. Overlapping matches, also chains of
 
 - `setup`: one command that does everything. It is idempotent and guides the user step by step:
   1. installs or updates the daemon service (§5.1.1);
-  2. checks the KeePassXC version (≥ 2.8.0), that browser integration is enabled, and that the socket is reachable;
-  3. connects to the **currently active database** with `associate` (KeePassXC asks the user to name the connection);
-  4. checks "Allow limited access to all entries in connected databases" is on, and warns if "Always allow access" is on;
-  5. prints the socket path to allow in sandboxed agents.
+  2. connects to the **currently active database** with `associate` (KeePassXC asks the user to name the connection); skipped if the active database is already connected;
+  3. checks the KeePassXC version (≥ 2.8.0), that browser integration is enabled, that the socket is reachable, that "Allow limited access to all entries in connected databases" is on, and warns if "Always allow access" is on. It runs after the connection step so it reflects the new connection;
+  4. prints the socket path to allow in sandboxed agents.
 
   **Subcommands** for managing parts on their own. `setup` without a subcommand runs all steps.
 
