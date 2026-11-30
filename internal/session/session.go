@@ -106,6 +106,13 @@ func ProcExe(pid int) (string, error) {
 	return p.Exe, nil
 }
 
+// ProcStart returns when pid started. The daemon compares it with the time
+// it accepted a connection, so a PID reused since then is not trusted.
+func ProcStart(pid int) (time.Time, error) {
+	p, err := procInfo(pid)
+	return p.Start, err
+}
+
 func procName(p Proc) string {
 	if p.Exe != "" {
 		return filepath.Base(p.Exe)

@@ -83,6 +83,8 @@ type State struct {
 	cfg config.Admin
 	now func() time.Time
 
+	warnings []string // admin config warnings, for status
+
 	prompt chan struct{} // one OS prompt at a time, across sessions
 
 	mu       sync.Mutex // guards sessions; never held during approval or KeePassXC calls

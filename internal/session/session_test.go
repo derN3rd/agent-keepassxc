@@ -215,3 +215,19 @@ func TestPeerPID(t *testing.T) {
 		t.Errorf("PeerUID = %d, want %d", uid, os.Getuid())
 	}
 }
+
+func TestProcStart(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("not supported on windows yet")
+	}
+	start, err := ProcStart(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if now := time.Now(); start.After(now) || start.Before(now.Add(-time.Hour)) {
+		t.Fatalf("ProcStart = %v, now %v", start, now)
+	}
+	if _, err := ProcStart(1 << 30); err == nil {
+		t.Fatal("ProcStart of a nonexistent pid succeeded")
+	}
+}

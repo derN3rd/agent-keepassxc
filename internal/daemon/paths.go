@@ -1,0 +1,43 @@
+package daemon
+
+import (
+	"errors"
+	"os"
+	"os/user"
+	"path/filepath"
+	"runtime"
+	"strconv"
+)
+
+// socketPathOverride is set by tests only. Never from env or flags (AGENTS.md
+// invariant 4).
+var socketPathOverride string
+
+// SocketPath returns the daemon socket path. On macOS the home directory
+// comes from the user database, not $HOME, which the agent controls.
+func SocketPath() (string, error) {
+	if socketPathOverride != "" {
+		return socketPathOverride, nil
+	}
+	switch runtime.GOOS {
+	case "darwin":
+		u, err := user.Current()
+		if err != nil {
+			return "", err
+		}
+		if !filepath.IsAbs(u.HomeDir) {
+			return "", errors.New("no home directory for the current user")
+		}
+		return filepath.Join(u.HomeDir, "Library", "Application Support", "agent-keepassxc", "daemon.sock"), nil
+	case "windows":
+		return "", errors.New("the akpxc daemon is not supported on windows yet")
+	default:
+		// ponytail: XDG_RUNTIME_DIR is env; the client's peer check (same uid,
+		// same binary) is what protects a redirected path.
+		dir := os.Getenv("XDG_RUNTIME_DIR")
+		if !filepath.IsAbs(dir) {
+			dir = filepath.Join("/run/user", strconv.Itoa(os.Getuid()))
+		}
+		return filepath.Join(dir, "agent-keepassxc", "daemon.sock"), nil
+	}
+}
