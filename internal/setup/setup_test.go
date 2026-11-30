@@ -5,7 +5,9 @@ import (
 	"context"
 	"net"
 	"os"
+	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -195,27 +197,55 @@ func TestSetupAllHappyPath(t *testing.T) {
 	store := config.MemStore()
 	d := testDeps(t, kpxctest.New(t, nil), store)
 	run(d, "db", "add")
-	if runtime.GOOS == "darwin" {
-		installed := false
-		d.Launchctl = func(args ...string) ([]byte, error) {
-			switch args[0] {
-			case "bootstrap":
-				installed = true
-			case "bootout":
-				installed = false
-			case "print":
-				if !installed {
-					return nil, os.ErrNotExist
-				}
-				return []byte("state = running\n\tpid = 7\n"), nil
-			}
-			return nil, nil
-		}
-	} else {
+	if runtime.GOOS != "darwin" {
 		t.Skip("service step is darwin-only")
 	}
+	fakeService(t, &d, os.Getpid())
 	code, out, e := run(d)
 	if code != 0 || strings.Contains(out, "✗") || !strings.Contains(out, "already connected") || !strings.Contains(out, "service installed") || !strings.Contains(out, "daemon socket:") {
 		t.Fatalf("code %d out %q err %q", code, out, e)
+	}
+}
+
+// fakeService points d at a fresh daemon socket that answers from this
+// process, and at a launchctl that reports pid for the service once it is
+// bootstrapped.
+func fakeService(t *testing.T, d *Deps, pid int) {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "ak") // short: macOS limits socket paths to 104 bytes
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "daemon.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			c.Close()
+		}
+	}()
+	d.SocketPath = func() (string, error) { return sock, nil }
+	loaded := false
+	d.Launchctl = func(args ...string) ([]byte, error) {
+		switch args[0] {
+		case "bootstrap":
+			loaded = true
+		case "bootout":
+			loaded = false
+		case "print":
+			if !loaded {
+				return nil, os.ErrNotExist
+			}
+			return []byte("state = running\n\tpid = " + strconv.Itoa(pid) + "\n"), nil
+		}
+		return nil, nil
 	}
 }

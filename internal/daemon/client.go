@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"syscall"
 	"time"
@@ -22,6 +23,7 @@ const (
 	maxResponse  = 64 << 20 // bytes; a big database's search results fit
 	quickTimeout = 10 * time.Second
 	startWait    = 2 * time.Second
+	serviceWait  = 3 * time.Second // launchd may still be starting the daemon
 )
 
 // Hooks for tests.
@@ -29,6 +31,19 @@ var (
 	expectedExe   string    // "" means this binary's own resolved path
 	stderr        io.Writer = os.Stderr
 	startFallback           = spawnFallback
+	// serviceInstalled reports whether the LaunchAgent plist exists: then
+	// launchd starts the daemon, and a fallback one would race it.
+	serviceInstalled = func() bool {
+		if runtime.GOOS != "darwin" {
+			return false
+		}
+		u, err := user.Current()
+		if err != nil || !filepath.IsAbs(u.HomeDir) {
+			return false
+		}
+		_, err = os.Stat(PlistPath(u.HomeDir))
+		return err == nil
+	}
 )
 
 var ownExe = sync.OnceValues(func() (string, error) {
@@ -100,8 +115,9 @@ func callErr(ctx context.Context, err error) error {
 	return fmt.Errorf("talking to the akpxc daemon: %w; run 'akpxc status'", err)
 }
 
-// dialDaemon connects to path. If nothing listens there, it starts the
-// fallback daemon and retries for up to 2 seconds.
+// dialDaemon connects to path. If nothing listens there and the service is
+// installed, it waits up to 3 seconds for launchd's daemon; otherwise it
+// starts the fallback daemon and retries for up to 2 seconds.
 func dialDaemon(ctx context.Context, path string) (*net.UnixConn, error) {
 	c, err := dialUnix(ctx, path)
 	if err == nil {
@@ -110,22 +126,35 @@ func dialDaemon(ctx context.Context, path string) (*net.UnixConn, error) {
 	if !errors.Is(err, syscall.ENOENT) && !errors.Is(err, syscall.ECONNREFUSED) {
 		return nil, fmt.Errorf("cannot reach the akpxc daemon at %s: %w; allow this socket in the agent's sandbox, or run 'akpxc setup'", path, err)
 	}
+	if serviceInstalled() {
+		// A fallback daemon would race launchd's for the lock.
+		if c, err = redial(ctx, path, serviceWait); err != nil && ctx.Err() == nil {
+			err = errors.New("the akpxc service is installed but not answering; ask the user to run 'akpxc setup'")
+		}
+		return c, err
+	}
 	if err := startFallback(); err != nil {
 		return nil, fmt.Errorf("cannot start the akpxc daemon: %w; run 'akpxc setup'", err)
 	}
 	fmt.Fprintln(stderr, "akpxc: no daemon service installed; started a temporary one. Run 'akpxc setup' to install it.")
-	deadline := time.Now().Add(startWait)
+	if c, err = redial(ctx, path, startWait); err != nil && ctx.Err() == nil {
+		err = fmt.Errorf("the akpxc daemon did not start at %s: %w; run 'akpxc setup'", path, err)
+	}
+	return c, err
+}
+
+// redial dials path every 50 ms until it answers or wait has passed.
+func redial(ctx context.Context, path string, wait time.Duration) (*net.UnixConn, error) {
+	deadline := time.Now().Add(wait)
 	for {
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		case <-time.After(50 * time.Millisecond):
 		}
-		if c, err = dialUnix(ctx, path); err == nil {
-			return c, nil
-		}
-		if time.Now().After(deadline) {
-			return nil, fmt.Errorf("the akpxc daemon did not start at %s: %w; run 'akpxc setup'", path, err)
+		c, err := dialUnix(ctx, path)
+		if err == nil || time.Now().After(deadline) {
+			return c, err
 		}
 	}
 }

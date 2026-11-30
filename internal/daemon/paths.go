@@ -9,6 +9,14 @@ import (
 	"strconv"
 )
 
+// ServiceLabel is the launchd label of the daemon service (macOS).
+const ServiceLabel = "io.github.agentkeepassxc.daemon"
+
+// PlistPath returns the LaunchAgent plist path below home (macOS).
+func PlistPath(home string) string {
+	return filepath.Join(home, "Library", "LaunchAgents", ServiceLabel+".plist")
+}
+
 // socketPathOverride is set by tests only. Never from env or flags (AGENTS.md
 // invariant 4).
 var socketPathOverride string

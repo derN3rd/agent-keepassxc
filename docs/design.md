@@ -135,7 +135,9 @@ The daemon listens on a user-private socket (`0700` directory; on Windows a pipe
 - **Sandboxed agents.** Claude Code, Codex, and similar tools can run commands in an OS sandbox that blocks unknown sockets. A daemon started from inside the sandbox inherits it and often cannot reach KeePassXC or show the OS prompt. A service lives outside, so the user only has to allow **one** socket path in the agent's sandbox settings. The docs list the setting for each supported agent.
 - **No agent-controlled environment.** A daemon started by the agent inherits the agent's environment and can be fed a fake `pkcheck` or injected libraries.
 
-**Fallback:** if no service is installed, the first `akpxc` call starts the daemon itself and prints a one-line warning to stderr recommending `akpxc setup`. The fallback daemon exits after 10 minutes without sessions. Inside a sandbox the fallback usually fails; the error then points to `akpxc setup`.
+**Fallback:** if no service is installed, the first `akpxc` call starts the daemon itself and prints a one-line warning to stderr recommending `akpxc setup`. The fallback daemon exits after 10 minutes without sessions. Inside a sandbox the fallback usually fails; the error then points to `akpxc setup`. If the service is installed (the LaunchAgent plist exists) but its daemon does not answer yet, `akpxc` waits up to 3 seconds for it and then fails with exit 4 (run mode: 125). It never starts a fallback then, because that would race launchd's daemon for the lock (D31).
+
+**Service install:** each daemon writes its pid into `daemon.lock` after taking the lock. `akpxc setup service install` unloads the old service, stops a daemon that still holds the lock (a fallback; it must run a binary named `akpxc`), loads the service, and reports success only once the socket answers from the pid `launchctl print` reports, waiting up to 3 seconds.
 
 **Client check:** before sending a request, `akpxc` verifies that the process behind the daemon socket runs as the same user and from the same binary path. This stops a stray process that squats the socket path.
 
@@ -466,6 +468,7 @@ Homepage: static site on GitHub Pages from `site/`, no framework. Pages: landing
 | D28 | Path refs verified: refs with `keepassxc:`, `by-path/` or `by-uuid/` and paths over 60 characters are rejected; the entry KeePassXC returns must match the ref (UUID, or title and group name) | KeePassXC matches `by-path/` as a suffix, so a padded ref would fetch an entry other than the one the prompt names (§4.3, §6.3) |
 | D29 | KeePassXC readiness is checked before the approval prompt (`test-associate` for `env`, `get-database-entries` for `search`) | The user should not approve a request that then fails because KeePassXC is locked or searching is off (§6.2, §6.3) |
 | D30 | The daemon reads the caller's cwd itself; non-ASCII characters count as two columns in the line estimate | A cwd sent in the request is whatever the client writes, and wide characters wrapped to more lines than estimated, pushing the TTL and reason out of the prompt (§5.2, §7.2) |
+| D31 | No fallback daemon while the LaunchAgent is installed; setup stops a running fallback before loading the service | The first call after install raced launchd's daemon and started a fallback with a misleading warning (§5.1.1) |
 
 ## 13. Open items and future work
 

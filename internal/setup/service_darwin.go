@@ -3,8 +3,10 @@ package setup
 import (
 	"bytes"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	osexec "os/exec"
 	"os/user"
@@ -12,7 +14,11 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
+
+	"github.com/derN3rd/agent-keepassxc/internal/daemon"
+	"github.com/derN3rd/agent-keepassxc/internal/session"
 )
 
 func userHome() (string, error) {
@@ -33,9 +39,7 @@ func esc(s string) string {
 	return b.String()
 }
 
-func plistPath(d Deps) string {
-	return filepath.Join(d.Home, "Library", "LaunchAgents", label+".plist")
-}
+func plistPath(d Deps) string { return daemon.PlistPath(d.Home) }
 
 // plist is the LaunchAgent. It logs nothing to disk and passes only HOME and
 // a fixed PATH. Interactive: LocalAuthentication prompts need a GUI session.
@@ -134,6 +138,73 @@ func bootout(d Deps) {
 	}
 }
 
+// stopFallback stops an akpxc daemon that holds the daemon lock and waits
+// up to 6 seconds for the lock to be free, so launchd's daemon can take it.
+// Called after bootout, so the holder is never launchd's daemon.
+func stopFallback(d Deps) error {
+	sock, err := d.SocketPath()
+	if err != nil {
+		return err
+	}
+	signalled := false
+	for i := 0; ; i++ {
+		pid, held, err := daemon.LockHolder(sock)
+		if err != nil || !held {
+			return err
+		}
+		if i == 60 {
+			return fmt.Errorf("an akpxc daemon (pid %d) does not stop", pid)
+		}
+		if !signalled && pid > 0 {
+			if !sameBinary(pid) {
+				return fmt.Errorf("process %d holds the akpxc daemon lock but is not akpxc", pid)
+			}
+			if err := syscall.Kill(pid, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
+				return fmt.Errorf("cannot stop the temporary akpxc daemon (pid %d): %w", pid, err)
+			}
+			signalled = true
+		}
+		d.sleep(100 * time.Millisecond)
+	}
+}
+
+// sameBinary reports whether pid runs a binary named like this one; an
+// upgrade may have moved it (Homebrew keeps one path per version).
+func sameBinary(pid int) bool {
+	exe, err := session.ProcExe(pid)
+	own, err2 := os.Executable()
+	return err == nil && err2 == nil && filepath.Base(exe) == filepath.Base(own)
+}
+
+// serviceAnswers waits up to 3 seconds until the daemon socket answers from
+// the pid launchd reports for the service.
+func serviceAnswers(d Deps) bool {
+	sock, err := d.SocketPath()
+	if err != nil {
+		return false
+	}
+	for i := 0; i < 30; i++ {
+		if i > 0 {
+			d.sleep(100 * time.Millisecond)
+		}
+		out, err := d.Launchctl("print", target(label))
+		m := rePID.FindSubmatch(out)
+		if err != nil || m == nil {
+			continue
+		}
+		c, err := net.DialTimeout("unix", sock, time.Second)
+		if err != nil {
+			continue
+		}
+		pid, err := session.PeerPID(c.(*net.UnixConn))
+		c.Close()
+		if err == nil && strconv.Itoa(pid) == string(m[1]) {
+			return true
+		}
+	}
+	return false
+}
+
 func service(sub string, stdout, stderr io.Writer, d Deps) int {
 	const again = "run 'akpxc setup service install' again from a terminal in your login session"
 	switch sub {
@@ -160,8 +231,15 @@ func service(sub string, stdout, stderr io.Writer, d Deps) int {
 			return fail(stderr, 1, "%v; fix the permissions of ~/Library/LaunchAgents, then %s", err, again)
 		}
 		bootout(d)
+		if err := stopFallback(d); err != nil {
+			return fail(stderr, 1, "%v; quit it, then %s", err, again)
+		}
 		if out, err := d.Launchctl("bootstrap", "gui/"+strconv.Itoa(os.Getuid()), p); err != nil {
 			return fail(stderr, 1, "launchctl bootstrap failed: %s; %s", strings.TrimSpace(string(out)), again)
+		}
+		if !serviceAnswers(d) {
+			fmt.Fprintf(stdout, "✗ service installed, but its daemon is not answering — check 'akpxc setup service status', then %s\n", again)
+			return 1
 		}
 		fmt.Fprintf(stdout, "✓ service installed (%s)\n", exe)
 		return 0

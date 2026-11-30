@@ -23,7 +23,7 @@ import (
 )
 
 const (
-	label     = "io.github.agentkeepassxc.daemon"
+	label     = daemon.ServiceLabel
 	usageText = "usage: akpxc setup [check | service install|uninstall|status | db add|list|remove <name> | sandbox [claude|codex]]"
 )
 

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -43,6 +44,7 @@ func tempSock(t *testing.T) string {
 	old := socketPathOverride
 	socketPathOverride = path
 	t.Cleanup(func() { socketPathOverride = old })
+	setHook(t, &serviceInstalled, func() bool { return false }) // never the real LaunchAgent
 	return path
 }
 
@@ -410,6 +412,54 @@ func TestDaemonUnreachable(t *testing.T) {
 	}
 }
 
+// With the LaunchAgent installed, launchd starts the daemon: the client
+// waits for it and never starts a fallback that would race it (R20).
+func TestServiceInstalledNoFallback(t *testing.T) {
+	st, _ := newTestState(t)
+	path := tempSock(t)
+	setHook(t, &serviceInstalled, func() bool { return true })
+	starts := 0
+	setHook(t, &startFallback, func() error { starts++; return nil })
+	var errBuf bytes.Buffer
+	setHook[io.Writer](t, &stderr, &errBuf)
+
+	t0 := time.Now()
+	_, err := Call(context.Background(), Req{Op: "list"})
+	if err == nil || err.Error() != "the akpxc service is installed but not answering; ask the user to run 'akpxc setup'" {
+		t.Fatalf("err = %v", err)
+	}
+	if d := time.Since(t0); d < 3*time.Second || d > 5*time.Second {
+		t.Fatalf("gave up after %v, want about 3s", d)
+	}
+
+	// launchd's daemon comes up while the client waits.
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		time.Sleep(500 * time.Millisecond)
+		ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+		if err != nil {
+			done <- err
+			return
+		}
+		done <- Serve(ctx, ln, st, selfExe(t))
+	}()
+	resp := call(t, Req{Op: "list"})
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if resp.Exit != 0 || names(resp.Active) != "GH_PASS,GH_USER" || starts != 0 || errBuf.Len() != 0 {
+		t.Fatalf("list = exit %d %q, fallback starts %d, stderr %q", resp.Exit, resp.Error, starts, errBuf.String())
+	}
+}
+
+func TestPlistPath(t *testing.T) {
+	if got := PlistPath("/Users/me"); got != "/Users/me/Library/LaunchAgents/io.github.agentkeepassxc.daemon.plist" {
+		t.Fatalf("PlistPath = %q", got)
+	}
+}
+
 func TestSocketPath(t *testing.T) {
 	p, err := SocketPath()
 	switch runtime.GOOS {
@@ -547,9 +597,16 @@ func TestListenPrivate(t *testing.T) {
 	}
 	defer os.RemoveAll(base)
 	path := filepath.Join(base, "d", "s")
+	if pid, held, err := LockHolder(path); err != nil || held || pid != 0 {
+		t.Fatalf("LockHolder before the daemon = %d, %v, %v", pid, held, err)
+	}
 	ln, err := listenPrivate(path)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// The lock names its holder, so setup can stop a fallback daemon.
+	if pid, held, err := LockHolder(path); err != nil || !held || pid != os.Getpid() {
+		t.Fatalf("LockHolder = %d, %v, %v; want %d, true", pid, held, err, os.Getpid())
 	}
 	for p, want := range map[string]os.FileMode{filepath.Dir(path): 0o700, path: 0o600} {
 		if fi, err := os.Stat(p); err != nil || fi.Mode().Perm() != want {
@@ -571,6 +628,9 @@ func TestListenPrivate(t *testing.T) {
 	}
 	ln.SetUnlinkOnClose(false)
 	ln.Close() // leaves a stale socket and releases the lock
+	if _, held, err := LockHolder(path); err != nil || held {
+		t.Fatalf("LockHolder after close = %v, %v", held, err)
+	}
 	if ln, err = listenPrivate(path); err != nil {
 		t.Fatalf("stale socket: %v", err)
 	}
