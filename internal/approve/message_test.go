@@ -56,8 +56,16 @@ func TestMessageRead(t *testing.T) {
 			name: "design example",
 			r:    Request{Kind: KindRead, Origin: origin, Items: []Item{github, aws}, TTL: 5 * time.Minute, TOTP: true, Reason: "push release tag"},
 			want: "allow " + origin + " to read these KeePassXC fields for 5 minutes:\n\n" + items + "\n" +
-				"TOTP codes expire after about 30 seconds.\n\n" +
+				"TOTP codes expire after about 30 seconds\n\n" +
 				"Reason given by the agent (unverified): push release tag",
+		},
+		{
+			// macOS appends the final period itself.
+			name: "totp line last",
+			r:    Request{Kind: KindRead, Origin: origin, Items: []Item{aws}, TTL: 5 * time.Minute, TOTP: true},
+			want: "allow " + origin + " to read these KeePassXC fields for 5 minutes:\n\n" +
+				"AWS prod — console.aws.amazon.com\n   Recovery Code as AWS_RC\n" +
+				"TOTP codes expire after about 30 seconds",
 		},
 		{
 			name: "no reason, no totp, one minute",

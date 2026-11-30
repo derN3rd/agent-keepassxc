@@ -110,7 +110,7 @@ func render(r Request) string {
 		}
 	}
 	if r.TOTP {
-		b.WriteString("\nTOTP codes expire after about 30 seconds.")
+		b.WriteString("\nTOTP codes expire after about 30 seconds") // macOS adds a period when it is last
 	}
 	// macOS ends the prompt with a period; drop ours to avoid "..".
 	reason := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(clean(r.Reason)), "."))
