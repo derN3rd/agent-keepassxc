@@ -355,7 +355,7 @@ To steal a secret silently, an agent must bypass **both**: talk to the KeePassXC
 
 | Data | Location | Why |
 |---|---|---|
-| Association (client ID key pair, database ID) | OS credential store via one library: macOS Keychain, Linux Secret Service, Windows Credential Manager. Fallback on Linux without Secret Service: `$XDG_CONFIG_HOME/agent-keepassxc/association.json`, mode `0600` | Hardening only; per §4.3 it is not a strong secret |
+| Association (client ID key pair, database ID) | OS credential store via one library: macOS Keychain, Linux Secret Service, Windows Credential Manager. Fallback on Linux without Secret Service: `$XDG_CONFIG_HOME/agent-keepassxc/association.json`, mode `0600` | Hardening only; per §4.3 it is not a strong secret. With go-keyring the macOS Keychain item is created via `/usr/bin/security`, so any process of the same user can read it without a prompt; this is acceptable because the association is not a strong secret (§4.3). go-keyring's ~4 KiB value limit bounds the number of stored associations (about 8) |
 | Secrets, grants | Daemon memory | Never on disk |
 | Admin config | `/etc/agent-keepassxc/config.toml`, `%ProgramData%\…` | Must be outside the agent's write access (§7.3) |
 | User config (non-security preferences only, e.g. output format) | `os.UserConfigDir()/agent-keepassxc/config.toml` | Nothing security-relevant may live here |
@@ -413,7 +413,7 @@ Keep the list short and reviewed; every new dependency needs a reason in the PR.
 
 ### 10.5 Distribution
 
-- GitHub Releases built with goreleaser. The macOS binary is built on a macOS runner (cgo) and is signed and notarized. Signing keeps the Keychain ACL stable across updates.
+- GitHub Releases built with goreleaser. The macOS binary is built on a macOS runner (cgo) and is signed and notarized. Signing keeps the Keychain ACL stable across updates. With go-keyring the item is created via `/usr/bin/security` and readable by any process of the same user without a prompt; acceptable per §4.3 (see §9).
 - Homebrew tap (macOS, Linux), `go install`, `.deb`/`.rpm` including the polkit policy, and a Scoop manifest for Windows (tier 2).
 
 ## 11. Documentation and homepage

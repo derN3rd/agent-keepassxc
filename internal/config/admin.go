@@ -4,8 +4,8 @@ package config
 
 import (
 	"fmt"
+	"io"
 	"os"
-	"sort"
 	"time"
 
 	"github.com/BurntSushi/toml"
@@ -36,33 +36,38 @@ type rawAdmin struct {
 }
 
 func loadAdmin(path string, checkOwner bool) (Admin, []string) {
-	fi, err := os.Lstat(path) // Lstat: never follow a symlink
-	if os.IsNotExist(err) {
+	if _, err := os.Lstat(path); os.IsNotExist(err) {
 		return Defaults(), nil
 	}
-	if err != nil {
-		return Defaults(), []string{fmt.Sprintf("admin config %s: %v", path, err)}
+	// Open once, check the open fd, read the same fd: no check-then-swap window.
+	f, w := openTrusted(path, checkOwner)
+	if w != "" {
+		return Defaults(), []string{w}
 	}
-	if checkOwner {
-		if w := checkTrust(path, fi); w != "" {
-			return Defaults(), []string{w}
-		}
-	}
+	defer f.Close()
 	var raw rawAdmin
-	md, err := toml.DecodeFile(path, &raw)
+	md, err := toml.NewDecoder(io.LimitReader(f, 64<<10)).Decode(&raw)
 	if err != nil {
 		return Defaults(), []string{"invalid config: " + err.Error()}
 	}
-	a := Defaults()
-	a.SkipApproval = raw.SkipApproval
+	// BurntSushi/toml matches keys case-insensitively; only exact names count.
+	exact := map[string]bool{}
 	var ws []string
-	var keys []string
-	for _, k := range md.Undecoded() {
-		keys = append(keys, k.String())
+	for _, k := range md.Keys() {
+		switch n := k.String(); n {
+		case "SUPER_DANGEROUS_SKIP_APPROVAL", "max_ttl", "search_grant":
+			exact[n] = true
+		default:
+			ws = append(ws, "unknown key "+n)
+		}
 	}
-	sort.Strings(keys)
-	for _, k := range keys {
-		ws = append(ws, "unknown key "+k)
+	a := Defaults()
+	a.SkipApproval = raw.SkipApproval && exact["SUPER_DANGEROUS_SKIP_APPROVAL"]
+	if !exact["max_ttl"] {
+		raw.MaxTTL = ""
+	}
+	if !exact["search_grant"] {
+		raw.SearchGrant = ""
 	}
 	set := func(name, val string, dst *time.Duration) {
 		if val == "" {

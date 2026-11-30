@@ -32,7 +32,9 @@ func TestAdminWrongOwner(t *testing.T) {
 		t.Skip("needs non-root")
 	}
 	p := filepath.Join(t.TempDir(), "c.toml")
-	os.WriteFile(p, []byte("SUPER_DANGEROUS_SKIP_APPROVAL = true\n"), 0o644)
+	if err := os.WriteFile(p, []byte("SUPER_DANGEROUS_SKIP_APPROVAL = true\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	a, ws := LoadAdmin(p)
 	if a != Defaults() || !hasWarn(ws, "not owned by root") {
 		t.Fatalf("got %+v %v", a, ws)
@@ -42,9 +44,13 @@ func TestAdminWrongOwner(t *testing.T) {
 func TestAdminSymlinkRejected(t *testing.T) {
 	d := t.TempDir()
 	real := filepath.Join(d, "real.toml")
-	os.WriteFile(real, []byte("max_ttl = \"1m\"\n"), 0o644)
+	if err := os.WriteFile(real, []byte("max_ttl = \"1m\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	l := filepath.Join(d, "l.toml")
-	os.Symlink(real, l)
+	if err := os.Symlink(real, l); err != nil {
+		t.Fatal(err)
+	}
 	a, ws := LoadAdmin(l)
 	if a != Defaults() || !hasWarn(ws, "not a regular file") {
 		t.Fatalf("got %+v %v", a, ws)
@@ -53,7 +59,12 @@ func TestAdminSymlinkRejected(t *testing.T) {
 
 func TestAdminParse(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "c.toml")
-	write := func(s string) { os.WriteFile(p, []byte(s), 0o600) }
+	write := func(s string) {
+		t.Helper()
+		if err := os.WriteFile(p, []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	write("SUPER_DANGEROUS_SKIP_APPROVAL = true\nmax_ttl = \"30m\"\nsearch_grant = \"2m\"\n")
 	a, ws := loadAdmin(p, false)
@@ -77,6 +88,12 @@ func TestAdminParse(t *testing.T) {
 	write("search_grant = \"48h\"")
 	a, ws = loadAdmin(p, false)
 	if a.SearchGrant != 5*time.Minute || len(ws) != 1 {
+		t.Fatalf("got %+v %v", a, ws)
+	}
+
+	write("super_dangerous_skip_approval = true\nMax_TTL = \"1m\"")
+	a, ws = loadAdmin(p, false)
+	if a != Defaults() || !hasWarn(ws, "unknown key super_dangerous_skip_approval") || !hasWarn(ws, "unknown key Max_TTL") {
 		t.Fatalf("got %+v %v", a, ws)
 	}
 

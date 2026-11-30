@@ -3,46 +3,69 @@
 package config
 
 import (
-	"fmt"
+	"errors"
 	"os"
 	"path/filepath"
 	"syscall"
 )
 
-// checkFileInfo returns a warning if fi is not a regular file owned by uid
-// and closed to group/others for writing.
-func checkFileInfo(fi os.FileInfo, uid uint32) string {
-	if !fi.Mode().IsRegular() {
-		return "admin config is not a regular file"
-	}
+// checkOwnerMode returns a warning if fi is not owned by uid or is writable
+// by group or others. what names the object in the warning.
+func checkOwnerMode(fi os.FileInfo, uid uint32, what string) string {
 	st, ok := fi.Sys().(*syscall.Stat_t)
 	if !ok || st.Uid != uid {
-		return "admin config is not owned by root"
+		return what + " is not owned by root"
 	}
 	if fi.Mode().Perm()&0o022 != 0 {
-		return "admin config is writable by group or others"
+		return what + " is writable by group or others"
 	}
 	return ""
 }
 
-// checkTrust checks the file and its parent directory (else a user could swap the file).
-func checkTrust(path string, fi os.FileInfo) string {
-	if w := checkFileInfo(fi, 0); w != "" {
-		return w + ": " + path + "; ignoring it"
+func checkFileInfo(fi os.FileInfo, uid uint32) string {
+	if !fi.Mode().IsRegular() {
+		return "admin config is not a regular file"
 	}
-	dfi, err := os.Lstat(filepath.Dir(path))
+	return checkOwnerMode(fi, uid, "admin config")
+}
+
+func checkDirInfo(fi os.FileInfo, uid uint32) string {
+	if !fi.IsDir() {
+		return "admin config directory is not a directory"
+	}
+	return checkOwnerMode(fi, uid, "admin config directory")
+}
+
+// openTrusted opens path without following symlinks and, if checkOwner,
+// verifies the open file and its parent directory. Returns a warning on failure.
+func openTrusted(path string, checkOwner bool) (*os.File, string) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
-		return fmt.Sprintf("admin config directory: %v; ignoring config", err)
+		if errors.Is(err, syscall.ELOOP) {
+			return nil, "admin config is not a regular file: " + path + "; ignoring it"
+		}
+		return nil, "admin config " + path + ": " + err.Error()
 	}
-	if !dfi.IsDir() {
-		return "admin config directory is not a directory; ignoring config"
+	if !checkOwner {
+		return f, ""
 	}
-	st, ok := dfi.Sys().(*syscall.Stat_t)
-	if !ok || st.Uid != 0 {
-		return "admin config directory is not owned by root; ignoring config"
+	fi, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, "admin config " + path + ": " + err.Error()
 	}
-	if dfi.Mode().Perm()&0o022 != 0 {
-		return "admin config directory is writable by group or others; ignoring config"
+	w := checkFileInfo(fi, 0)
+	if w == "" {
+		var dfi os.FileInfo
+		if dfi, err = os.Lstat(filepath.Dir(path)); err != nil {
+			w = "admin config directory: " + err.Error()
+		} else {
+			w = checkDirInfo(dfi, 0)
+		}
 	}
-	return ""
+	if w != "" {
+		f.Close()
+		return nil, w + "; ignoring config"
+	}
+	return f, ""
 }
