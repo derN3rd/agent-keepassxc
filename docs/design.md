@@ -366,6 +366,8 @@ cmd/akpxc/            main: argument parsing, dispatch
 internal/kpxc/        browser-protocol client (NaCl, messages, association)
 internal/transport/   socket (unix) / named pipe (windows) dialers
 internal/daemon/      IPC server, session table, expiry, serialization
+internal/config/      admin config, association store
+internal/setup/       guided setup, service install
 internal/session/     peer credentials + process-tree walk (per OS)
 internal/approve/     approve_darwin.go (cgo, LocalAuthentication),
                       approve_linux.go (pkcheck), approve_windows.go (WinRT)
@@ -376,7 +378,7 @@ packaging/            polkit policy, Homebrew formula, goreleaser config
 site/                 homepage (static)
 ```
 
-OS-specific code lives **only** in files with build tags or `_<os>.go` suffixes inside `internal/session`, `internal/approve`, `internal/transport`. Everything else is portable.
+OS-specific code lives **only** in files with build tags or `_<os>.go` suffixes inside `internal/session`, `internal/approve`, `internal/transport`, `internal/config` (admin config ownership check), `internal/setup` (service install), `internal/daemon` (detached spawn only). Everything else is portable.
 
 ### 10.3 Dependencies
 
