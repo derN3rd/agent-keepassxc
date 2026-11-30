@@ -178,19 +178,19 @@ func TestMessageSanitizesAgentText(t *testing.T) {
 func TestEntryLabel(t *testing.T) {
 	for _, tc := range []struct{ title, url, want string }{
 		{"GitHub", "https://github.com/login?next=/", "GitHub — github.com"},
-		{"Router", "http://user:pw@192.168.1.1:8443/admin", "Router — 192.168.1.1:8443"},
+		{"Router", "http://user:pw@192.168.1.1:8443/admin", "Router"},
 		{"Bank", "bank.example", "Bank — bank.example"},
-		{"SSH", "ssh:host-without-slashes", "SSH — ssh:host-without-slashes"},
-		// Userinfo may hold a password: never shown, also without a host.
-		{"Old", "user:pw@legacy.example", "Old — legacy.example"},
-		{"Mail", "mailto:me:pw@mail.example?subject=x#y", "Mail — mail.example"},
-		{"Opaque", "x-app:thing?token=abc#frag", "Opaque — x-app:thing"},
+		{"SSH", "ssh:host-without-slashes", "SSH"},
+		// Any "@" or non-host URL: title only.
+		{"Old", "user:pw@legacy.example", "Old"},
+		{"Mail", "mailto:me:pw@mail.example?subject=x#y", "Mail"},
+		{"Opaque", "x-app:thing?token=abc#frag", "Opaque"},
 		// Go's parser ends the authority at the first / ? #, which would
 		// leave password fragments in the host.
 		// An ambiguous authority shows no host.
 		{"Router", "http://admin:1234#5@router", "Router"},
 		{"Host", "http://user:12/34@host.example", "Host"},
-		{"Medium", "https://medium.com/@me", "Medium — medium.com"},
+		{"Medium", "https://medium.com/@me", "Medium"},
 		{"Note", "", "Note"},
 		{"Note", "  ", "Note"},
 	} {
@@ -205,25 +205,24 @@ func TestSafeURL(t *testing.T) {
 		{"https://github.com", "github.com"},
 		{"https://github.com:8443/x", "github.com:8443"},
 		{"github.com", "github.com"},
+		{"github.com/login", "github.com"},
 		{"", ""},
-		{"mailto:a@b.c", "b.c"},
-		{"ftp://u:p@h/x", "h"},
-		{"https://medium.com/@me", "medium.com"},
-		{"https://u:p@medium.com/@me", "medium.com"},
-		{"https://www.google.com/maps/@52.5,13.4,15z", "www.google.com"},
-		// Go's parser ends the authority at the first / ? #, so these could
-		// hold a password fragment before the "@": show no host.
+		{"https://medium.com/@me", ""},
+		{"mailto:a@b.c", ""},
 		{"http://admin:1234#5@router", ""},
 		{"http://user:12/34@host.example", ""},
-		{"http://admin#5@router", ""},
-		{"https://u:p?q@h.example/x?t=tok", ""},
-		{"u:secret@h.example#frag", "h.example"},
+		{"user:pw@legacy.example/login?next=https://x", ""},
+		{"mailto:me:pw@mail.example?u=http://x", ""},
+		{"ssh:admin:hunter2@box/x://y", ""},
+		{"ftp://u:p@h/x", ""},
+		{"bank.example/login?token=SECRET", "bank.example"},
+		{"opaque:stuff", ""},
 	} {
 		got := SafeURL(tc.url)
 		if got != tc.want {
 			t.Errorf("SafeURL(%q) = %q, want %q", tc.url, got, tc.want)
 		}
-		for _, s := range []string{"admin", "1234", "user", "12", "u:p", "p@", "secret", "tok", "frag"} {
+		for _, s := range []string{"admin", "1234", "pw", "hunter2", "SECRET", "user"} {
 			if strings.Contains(got, s) {
 				t.Errorf("SafeURL(%q) = %q, contains %q", tc.url, got, s)
 			}

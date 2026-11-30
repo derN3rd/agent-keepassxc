@@ -201,7 +201,7 @@ Requests secrets and binds them to names for this session.
    Reason given by the agent (unverified): push release tag
    ```
 
-   An entry referenced by UUID is shown as `{title} — {URL host}` (the whole URL if it has no host, just the title if there is no URL; never userinfo). An entry referenced by path is shown as its path (`Internet/GitHub`). The TOTP line appears only when `totp` is requested. The reason line appears only when `--reason` is given; one trailing period is dropped because macOS adds its own.
+   An entry referenced by UUID is shown as `{title} — {host}`. Only the URL's host is shown, and only when the URL contains no "@" (which could be a username or password); otherwise just the title. An entry referenced by path is shown as its path (`Internet/GitHub`). The TOTP line appears only when `totp` is requested. The reason line appears only when `--reason` is given; one trailing period is dropped because macOS adds its own.
 
    macOS shows this after "akpxc is trying to " (§7.2). This is where you deny a request that asks for more fields than needed (e.g. a recovery code when username and password suffice).
 3. **KeePassXC access dialog:** `get-logins` per entry. KeePassXC shows its own dialog unless the entry is remembered (§8.2 explains why we keep this second step).

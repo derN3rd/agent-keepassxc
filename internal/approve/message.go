@@ -122,40 +122,24 @@ func EntryLabel(title, rawURL string) string {
 	return title + " — " + where
 }
 
-// SafeURL returns a URL's host (with port), or, if it has none, the URL
-// without query and fragment. Userinfo, which may hold a password, is never
-// returned. Go's parser ends the authority at the first "/", "?" or "#", so
-// "http://admin:1234#5@router" would yield host "admin:1234". When an "@"
-// makes the authority ambiguous, SafeURL returns "" rather than a host that
-// may be wrong or part of a credential.
+// SafeURL returns only a URL's host (with port), or "" if it has none or the
+// URL contains "@". An "@" may be userinfo (a username or password), and Go's
+// parser ends the authority at the first "/", "?" or "#", so we never guess:
+// ponytail: URLs like https://medium.com/@me lose their host; accepted.
 func SafeURL(rawURL string) string {
 	s := strings.TrimSpace(rawURL)
-	rest := s
-	if i := strings.Index(s, "://"); i >= 0 {
-		rest = s[i+3:]
-	}
-	if strings.Contains(rest, "@") {
-		auth := rest
-		if i := strings.IndexAny(rest, "/?#"); i >= 0 {
-			auth = rest[:i]
-		}
-		if at := strings.LastIndex(auth, "@"); at >= 0 {
-			return auth[at+1:] // userinfo@host
-		}
-		// "@" only in path, query or fragment ("https://medium.com/@me").
-		// auth could still be a cut-off "user:pass" or a bare username.
-		if strings.Contains(auth, ":") || !strings.Contains(auth, ".") {
-			return ""
-		}
-		return auth
+	if strings.Contains(s, "@") {
+		return ""
 	}
 	if u, err := url.Parse(s); err == nil && u.Host != "" {
 		return u.Host
 	}
-	if i := strings.IndexAny(s, "?#"); i >= 0 {
-		s = s[:i]
+	if s != "" && !strings.Contains(s, "://") {
+		if u, err := url.Parse("https://" + s); err == nil {
+			return u.Host
+		}
 	}
-	return s
+	return ""
 }
 
 // duration renders whole minutes as "N minutes" and anything else as a Go
