@@ -4,8 +4,10 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"net"
+	"strings"
 	"testing"
 	"time"
 
@@ -267,5 +269,69 @@ func TestFakeServerContract(t *testing.T) {
 		if _, err := c.Request(ctx, a, nil); code(err) != 1 {
 			t.Fatalf("Locked %s: want error 1", a)
 		}
+	}
+}
+
+// scriptedConn returns a Conn whose peer answers change-public-keys with
+// `broadcasts` unrelated messages, then a valid reply padded by `pad` bytes.
+func scriptedConn(t *testing.T, broadcasts, pad int) *Conn {
+	a, b := net.Pipe()
+	t.Cleanup(func() { b.Close() })
+	go func() {
+		var req struct{ Nonce string }
+		if json.NewDecoder(b).Decode(&req) != nil {
+			return
+		}
+		var n [24]byte
+		raw, _ := base64.StdEncoding.DecodeString(req.Nonce)
+		copy(n[:], raw)
+		increment(&n)
+		for range broadcasts {
+			if _, err := b.Write([]byte(`{"action":"database-locked"}`)); err != nil {
+				return
+			}
+		}
+		reply, _ := json.Marshal(map[string]any{"action": "change-public-keys", "version": "2.9.1",
+			"publicKey": b64(make([]byte, 32)), "nonce": b64(n[:]), "success": "true", "pad": strings.Repeat("a", pad)})
+		b.Write(reply)
+	}()
+	c, _ := NewConn(a)
+	t.Cleanup(func() { c.Close() })
+	return c
+}
+
+func TestVersion(t *testing.T) {
+	if v := dial(t, kpxctest.New(t, nil)).Version(); v != "2.8.0" {
+		t.Fatalf("Version() = %q, want 2.8.0", v)
+	}
+	c := scriptedConn(t, 0, 0)
+	if err := c.ChangePublicKeys(context.Background()); err != nil || c.Version() != "2.9.1" {
+		t.Fatalf("err = %v, Version() = %q, want 2.9.1", err, c.Version())
+	}
+}
+
+func TestSkippedRepliesCapped(t *testing.T) {
+	if err := scriptedConn(t, 16, 0).ChangePublicKeys(context.Background()); err != nil {
+		t.Fatalf("16 broadcasts: %v", err)
+	}
+	c := scriptedConn(t, 17, 0)
+	if err := c.ChangePublicKeys(context.Background()); err == nil {
+		t.Fatal("17 broadcasts: want error")
+	}
+	if err := c.ChangePublicKeys(context.Background()); err == nil || !strings.Contains(err.Error(), "unusable") {
+		t.Fatalf("reuse after too many broadcasts: err = %v, want connection unusable", err)
+	}
+}
+
+func TestReplySizeLimit(t *testing.T) {
+	if err := scriptedConn(t, 0, maxReply-1024).ChangePublicKeys(context.Background()); err != nil {
+		t.Fatalf("reply just under the limit: %v", err)
+	}
+	c := scriptedConn(t, 0, maxReply)
+	if err := c.ChangePublicKeys(context.Background()); err == nil || !strings.Contains(err.Error(), "too large") {
+		t.Fatalf("oversized reply: err = %v, want too large", err)
+	}
+	if err := c.ChangePublicKeys(context.Background()); err == nil || !strings.Contains(err.Error(), "unusable") {
+		t.Fatalf("reuse after oversized reply: err = %v, want connection unusable", err)
 	}
 }

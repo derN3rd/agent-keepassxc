@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net"
 	"os"
@@ -29,17 +30,25 @@ func (e *ProtocolError) Error() string {
 	return fmt.Sprintf("keepassxc error %d: %s", e.Code, e.Message)
 }
 
+const (
+	maxReply   = 1 << 20 // bytes in one reply
+	maxSkipped = 16      // replies for other actions skipped per request
+)
+
 // Conn is an encrypted browser-protocol connection to KeePassXC.
 // It is not safe for concurrent use; the daemon serializes requests.
 // After an error other than *ProtocolError the Conn is unusable: close it and
 // dial again.
 type Conn struct {
-	c         net.Conn
-	dec       *json.Decoder
-	pub, priv *[32]byte
-	server    *[32]byte // KeePassXC's session key, set by ChangePublicKeys
-	clientID  string
-	broken    bool // an earlier exchange failed; the stream may be out of sync
+	c          net.Conn
+	dec        *json.Decoder
+	lr         *io.LimitedReader // dec's source; reset to maxReply before each reply
+	pub, priv  *[32]byte
+	server     *[32]byte // KeePassXC's session key, set by ChangePublicKeys
+	clientID   string
+	version    string // KeePassXC version from change-public-keys
+	associated bool   // test-associate or associate succeeded on this connection
+	broken     bool   // an earlier exchange failed; the stream may be out of sync
 }
 
 // NewConn wraps c with a fresh session key pair and a random 24-byte client ID.
@@ -50,7 +59,8 @@ func NewConn(c net.Conn) (*Conn, error) {
 	}
 	var id [24]byte
 	rand.Read(id[:])
-	return &Conn{c: c, dec: json.NewDecoder(c), pub: pub, priv: priv, clientID: b64(id[:])}, nil
+	lr := &io.LimitedReader{R: c}
+	return &Conn{c: c, dec: json.NewDecoder(lr), lr: lr, pub: pub, priv: priv, clientID: b64(id[:])}, nil
 }
 
 // Close zeroes the session private key and closes the connection.
@@ -74,8 +84,12 @@ func (c *Conn) ChangePublicKeys(ctx context.Context) error {
 	}
 	c.server = new([32]byte)
 	copy(c.server[:], k)
+	c.version = r.Version
 	return nil
 }
+
+// Version is KeePassXC's version from the change-public-keys reply.
+func (c *Conn) Version() string { return c.version }
 
 // Request sends an encrypted request and returns the decrypted inner reply.
 func (c *Conn) Request(ctx context.Context, action string, payload map[string]any) (map[string]any, error) {
@@ -133,6 +147,7 @@ type reply struct {
 	Nonce     string `json:"nonce"`
 	PublicKey string `json:"publicKey"`
 	Success   string `json:"success"`
+	Version   string `json:"version"`
 	ErrorCode string `json:"errorCode"`
 	Error     string `json:"error"`
 }
@@ -185,12 +200,19 @@ func (c *Conn) roundTrip(action string, req map[string]any, n [24]byte) (*reply,
 		return nil, fmt.Errorf("kpxc: write: %w", err)
 	}
 	increment(&n)
-	for {
+	for skipped := 0; ; skipped++ {
 		var r reply
+		c.lr.N = maxReply
 		if err := c.dec.Decode(&r); err != nil {
+			if c.lr.N <= 0 {
+				return nil, errors.New("kpxc: reply too large")
+			}
 			return nil, fmt.Errorf("kpxc: read reply: %w", err)
 		}
 		if r.Action != action {
+			if skipped == maxSkipped {
+				return nil, errors.New("kpxc: too many unrelated replies")
+			}
 			continue // broadcast such as database-locked
 		}
 		if r.ErrorCode != "" {

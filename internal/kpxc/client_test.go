@@ -1,0 +1,251 @@
+package kpxc
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/derN3rd/agent-keepassxc/internal/kpxc/kpxctest"
+)
+
+const githubUUID = "0123456789abcdef0123456789abcdef"
+
+var testEntries = []kpxctest.Entry{
+	{UUID: githubUUID, Title: "GitHub", URL: "https://github.com", Group: "Internet",
+		Username: "octo", Password: "pw-github-secret", TOTP: "123456",
+		KPH: map[string]string{"Recovery Code": "rc-secret", "password": "shadow-secret"}},
+	{UUID: "fedcba9876543210fedcba9876543210", Title: "Nested: Entry", URL: "https://nested.example",
+		Group: "Internet/Sub Group", Username: "nest", Password: "pw-nested-secret"},
+	{UUID: "00000000000000000000000000000001", Title: "Root Entry", Username: "root", Password: "pw-root-secret"},
+}
+
+var ctx = context.Background()
+
+// setup associates once on its own connection and returns the association.
+func setup(t *testing.T, s *kpxctest.Server) Association {
+	t.Helper()
+	a, err := dial(t, s).Associate(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+func badAssoc() Association {
+	k := make([]byte, 32)
+	rand.Read(k)
+	return Association{Name: "akpxc-test-99", ID: "akpxc-test-99", IDKey: k}
+}
+
+func TestAssociateAndTest(t *testing.T) {
+	s := kpxctest.New(t, testEntries)
+	a := setup(t, s)
+	if a.ID == "" || a.Name != a.ID || len(a.IDKey) != 32 || a.DBHash != kpxctest.DBHash || a.Created.IsZero() {
+		t.Fatalf("association = {Name:%q ID:%q len(IDKey):%d DBHash:%q Created:%v}", a.Name, a.ID, len(a.IDKey), a.DBHash, a.Created)
+	}
+	if err := dial(t, s).TestAssociate(ctx, a); err != nil {
+		t.Fatalf("TestAssociate on a new connection: %v", err)
+	}
+	err := dial(t, s).TestAssociate(ctx, badAssoc())
+	var pe *ProtocolError
+	if !errors.Is(err, ErrNotAssociated) || !errors.As(err, &pe) || pe.Code != 8 {
+		t.Fatalf("TestAssociate(wrong key) = %v, want ErrNotAssociated wrapping code 8", err)
+	}
+}
+
+func TestDatabaseEntries(t *testing.T) {
+	s := kpxctest.New(t, testEntries)
+	a := setup(t, s)
+	c := dial(t, s)
+	before := len(s.Requests())
+	metas, err := c.DatabaseEntries(ctx, []Association{badAssoc(), a})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(metas) != 3 {
+		t.Fatalf("got %d entries, want 3", len(metas))
+	}
+	for i, e := range testEntries {
+		if want := (EntryMeta{UUID: e.UUID, Title: e.Title, URL: e.URL}); metas[i] != want {
+			t.Errorf("meta %d = %+v, want %+v", i, metas[i], want)
+		}
+	}
+	dump := fmt.Sprintf("%#v", metas)
+	for _, e := range testEntries {
+		if strings.Contains(dump, e.Password) {
+			t.Errorf("entry metadata of %q contains its password", e.Title)
+		}
+	}
+	// Second call on the same Conn must not repeat test-associate.
+	if _, err := c.DatabaseEntries(ctx, []Association{a}); err != nil {
+		t.Fatal(err)
+	}
+	got := s.Requests()[before:]
+	want := []string{"test-associate", "test-associate", "get-database-entries", "get-database-entries"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("requests = %v, want %v", got, want)
+	}
+}
+
+func TestNotAssociated(t *testing.T) {
+	s := kpxctest.New(t, testEntries)
+	setup(t, s)
+	for _, assocs := range [][]Association{nil, {badAssoc()}} {
+		if _, err := dial(t, s).DatabaseEntries(ctx, assocs); !errors.Is(err, ErrNotAssociated) {
+			t.Errorf("DatabaseEntries(%d bad associations) = %v, want ErrNotAssociated", len(assocs), err)
+		}
+		if _, err := dial(t, s).Logins(ctx, githubUUID, assocs); !errors.Is(err, ErrNotAssociated) {
+			t.Errorf("Logins(%d bad associations) = %v, want ErrNotAssociated", len(assocs), err)
+		}
+	}
+}
+
+func TestEntriesDisabled(t *testing.T) {
+	s := kpxctest.New(t, testEntries)
+	a := setup(t, s)
+	s.EntriesDisabled = true
+	if _, err := dial(t, s).DatabaseEntries(ctx, []Association{a}); !errors.Is(err, ErrEntriesDisabled) {
+		t.Fatalf("err = %v, want ErrEntriesDisabled", err)
+	}
+}
+
+// checkFields compares field names and values without printing values.
+func checkFields(t *testing.T, got map[string][]byte, want map[string]string) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Errorf("got %d fields %v, want %d", len(got), slices.Sorted(maps.Keys(got)), len(want))
+	}
+	for k, v := range want {
+		if g, ok := got[k]; !ok || !bytes.Equal(g, []byte(v)) {
+			t.Errorf("field %q missing or wrong (len %d, want len %d)", k, len(g), len(v))
+		}
+	}
+}
+
+func TestLoginsByUUID(t *testing.T) {
+	s := kpxctest.New(t, testEntries)
+	a := setup(t, s)
+	e, err := dial(t, s).Logins(ctx, strings.ToUpper(githubUUID), []Association{badAssoc(), a})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.UUID != githubUUID || e.Title != "GitHub" || e.Group != "Internet" {
+		t.Errorf("entry = {UUID:%q Title:%q Group:%q}", e.UUID, e.Title, e.Group)
+	}
+	// "KPH: password" must not shadow the real password.
+	checkFields(t, e.Fields, map[string]string{"username": "octo", "password": "pw-github-secret",
+		"totp": "123456", "Recovery Code": "rc-secret"})
+}
+
+func TestLoginsByPath(t *testing.T) {
+	s := kpxctest.New(t, testEntries)
+	a := setup(t, s)
+	c := dial(t, s)
+	for _, tc := range []struct {
+		ref  string
+		want kpxctest.Entry
+	}{
+		{"Internet/GitHub", testEntries[0]},
+		{"/Internet/Sub Group/Nested: Entry", testEntries[1]},
+		{"Root Entry", testEntries[2]},
+	} {
+		e, err := c.Logins(ctx, tc.ref, []Association{a})
+		if err != nil {
+			t.Fatalf("Logins(%q): %v", tc.ref, err)
+		}
+		if e.UUID != tc.want.UUID || e.Title != tc.want.Title {
+			t.Errorf("Logins(%q) = {UUID:%q Title:%q}", tc.ref, e.UUID, e.Title)
+		}
+		if tc.want.TOTP == "" {
+			checkFields(t, e.Fields, map[string]string{"username": tc.want.Username, "password": tc.want.Password})
+		}
+	}
+}
+
+func TestLoginsLocked(t *testing.T) {
+	s := kpxctest.New(t, testEntries)
+	a := setup(t, s)
+	s.Locked = true
+	c := dial(t, s)
+	before := len(s.Requests())
+	if _, err := c.Logins(ctx, githubUUID, []Association{a}); !errors.Is(err, ErrLocked) {
+		t.Fatalf("err = %v, want ErrLocked", err)
+	}
+	if got := s.Requests()[before:]; !slices.Equal(got, []string{"test-associate", "test-associate"}) {
+		t.Errorf("requests = %v, want two test-associate", got)
+	}
+	if n := s.UnlockTriggers(); n != 1 {
+		t.Errorf("unlock triggers = %d, want 1", n)
+	}
+	if _, err := c.DatabaseEntries(ctx, []Association{a}); !errors.Is(err, ErrLocked) {
+		t.Fatalf("DatabaseEntries err = %v, want ErrLocked", err)
+	}
+	if n := s.UnlockTriggers(); n != 2 {
+		t.Errorf("unlock triggers = %d, want 2", n)
+	}
+}
+
+// A database locked after the connection was associated: get-logins gets
+// error 1, which still shows the unlock window.
+func TestLockedAfterAssociation(t *testing.T) {
+	s := kpxctest.New(t, testEntries)
+	a := setup(t, s)
+	c := dial(t, s)
+	if _, err := c.DatabaseEntries(ctx, []Association{a}); err != nil {
+		t.Fatal(err)
+	}
+	s.Locked = true
+	if _, err := c.Logins(ctx, githubUUID, []Association{a}); !errors.Is(err, ErrLocked) {
+		t.Fatalf("err = %v, want ErrLocked", err)
+	}
+	if n := s.UnlockTriggers(); n != 1 {
+		t.Errorf("unlock triggers = %d, want 1", n)
+	}
+}
+
+func TestLoginsDenied(t *testing.T) {
+	s := kpxctest.New(t, testEntries)
+	a := setup(t, s)
+	c := dial(t, s)
+	if _, err := c.Logins(ctx, "Internet/Nope", []Association{a}); !errors.Is(err, ErrDeniedOrNotFound) {
+		t.Fatalf("unknown path: err = %v, want ErrDeniedOrNotFound", err)
+	}
+	s.DenyLogins = true
+	if _, err := c.Logins(ctx, githubUUID, []Association{a}); !errors.Is(err, ErrDeniedOrNotFound) {
+		t.Fatalf("denied: err = %v, want ErrDeniedOrNotFound", err)
+	}
+}
+
+func TestParseEntryRejectsSeveral(t *testing.T) {
+	one := map[string]any{"uuid": githubUUID, "name": "a", "login": "u", "password": "p"}
+	if _, err := parseEntry(map[string]any{"count": 2.0, "entries": []any{one, one}}); err == nil ||
+		errors.Is(err, ErrDeniedOrNotFound) {
+		t.Fatalf("two entries: err = %v, want a distinct error", err)
+	}
+	if _, err := parseEntry(map[string]any{"count": 0.0}); !errors.Is(err, ErrDeniedOrNotFound) {
+		t.Fatalf("no entries: err = %v, want ErrDeniedOrNotFound", err)
+	}
+}
+
+func TestRefURL(t *testing.T) {
+	for ref, want := range map[string]string{
+		"0123456789ABCDEF0123456789abcdef":  "keepassxc://by-uuid/0123456789abcdef0123456789abcdef",
+		"/Internet/Sub Group/Nested: Entry": "keepassxc://by-path/Internet/Sub Group/Nested: Entry",
+		"0123456789abcdef0123456789abcdeg":  "keepassxc://by-path/0123456789abcdef0123456789abcdeg",
+	} {
+		if got, err := refURL(ref); err != nil || got != want {
+			t.Errorf("refURL(%q) = %q, %v; want %q", ref, got, err, want)
+		}
+	}
+	for _, ref := range []string{"", "/", "//"} {
+		if _, err := refURL(ref); err == nil {
+			t.Errorf("refURL(%q) succeeded, want error", ref)
+		}
+	}
+}
