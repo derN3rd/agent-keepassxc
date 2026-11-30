@@ -32,8 +32,8 @@ If you find a way around any invariant, treat it as a security bug. Fix it, or r
 
 ## Platforms
 
-- macOS and Linux are **tier 1**. Windows is **tier 2** (built and tested in CI, best effort).
-- OS-specific code only in `_darwin.go`, `_linux.go`, `_windows.go` files (or build tags) inside `internal/session`, `internal/approve`, `internal/transport`, `internal/config` (admin config ownership check), `internal/setup` (service install), `internal/daemon` (detached spawn only). Keep everything else portable.
+- macOS and Linux are **tier 1**. Windows is **tier 2** (built in CI, best effort).
+- OS-specific code only in `_darwin.go`, `_linux.go`, `_windows.go` files (or build tags) inside `internal/session`, `internal/approve`, `internal/transport`, `internal/config` (admin config ownership check), `internal/setup` (service install), `internal/daemon` (process spawn, daemon lock, socket-dir ownership), `internal/run` (signals, fd hygiene). Keep everything else portable.
 - Every PR must build for `darwin/arm64`, `darwin/amd64`, `linux/amd64`, `linux/arm64`, `windows/amd64`.
 
 ## Code
