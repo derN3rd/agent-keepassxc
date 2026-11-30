@@ -5,10 +5,13 @@ import (
 	"context"
 	"net"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/derN3rd/agent-keepassxc/internal/config"
+	"github.com/derN3rd/agent-keepassxc/internal/kpxc"
 	"github.com/derN3rd/agent-keepassxc/internal/kpxc/kpxctest"
 )
 
@@ -26,6 +29,7 @@ func testDeps(t *testing.T, srv *kpxctest.Server, store config.AssocStore) Deps 
 		Home:       t.TempDir(),
 		SocketPath: func() (string, error) { return sock, nil },
 		LoadAdmin:  func() (config.Admin, []string) { return config.Defaults(), nil },
+		Sleep:      func(time.Duration) {},
 	}
 }
 
@@ -131,9 +135,83 @@ func TestUnknownSubcommand(t *testing.T) {
 }
 
 func TestVersionAtLeast(t *testing.T) {
-	for v, ok := range map[string]bool{"2.8.0": true, "2.10.1": true, "3.0": true, "2.7.9": false, "": false, "x": false} {
+	for v, ok := range map[string]bool{"2.8.0": true, "2.10.1": true, "3.0": true, "2.8.0-snapshot": true, "2.9.0-beta1": true, "2.7.9": false, "": false, "x": false} {
 		if versionOK(v) != ok {
 			t.Errorf("versionOK(%q) != %v", v, ok)
 		}
+	}
+}
+
+func TestDBRemoveDuplicateNames(t *testing.T) {
+	store := config.MemStore()
+	store.Save([]kpxc.Association{
+		{Name: "work", DBHash: "aaaa1111bbbb2222", Created: time.Now()},
+		{Name: "work", DBHash: "cccc3333dddd4444", Created: time.Now()},
+	})
+	d := testDeps(t, kpxctest.New(t, nil), store)
+	code, out, e := run(d, "db", "remove", "work")
+	if code != 2 || !strings.Contains(out, "aaaa1111bbbb") || !strings.Contains(out, "cccc3333dddd") || !strings.Contains(e, "<hash-prefix>") {
+		t.Fatalf("code %d out %q err %q", code, out, e)
+	}
+	if as, _ := store.Load(); len(as) != 2 {
+		t.Fatalf("removed despite ambiguity: %d left", len(as))
+	}
+	if code, _, _ := run(d, "db", "remove", "work", "cc"); code != 2 {
+		t.Fatalf("short prefix code %d", code)
+	}
+	if code, _, e := run(d, "db", "remove", "work", "cccc"); code != 0 {
+		t.Fatalf("code %d err %q", code, e)
+	}
+	if as, _ := store.Load(); len(as) != 1 || as[0].DBHash != "aaaa1111bbbb2222" {
+		t.Fatalf("wrong survivor: %+v", as)
+	}
+}
+
+type failStore struct{ config.AssocStore }
+
+func (failStore) Load() ([]kpxc.Association, error) { return nil, os.ErrPermission }
+
+func TestCheckLoadFailureOneLine(t *testing.T) {
+	d := testDeps(t, kpxctest.New(t, nil), failStore{})
+	_, out, _ := run(d, "check")
+	if !strings.Contains(out, "stored connections unreadable") || strings.Contains(out, "not connected") {
+		t.Fatalf("out %q", out)
+	}
+}
+
+func TestSandboxJSONEscapes(t *testing.T) {
+	d := testDeps(t, kpxctest.New(t, nil), config.MemStore())
+	d.SocketPath = func() (string, error) { return `/a"b/s`, nil }
+	if _, out, _ := run(d, "sandbox"); !strings.Contains(out, `["/a\"b/s"]`) {
+		t.Fatalf("out %q", out)
+	}
+}
+
+func TestSetupAllHappyPath(t *testing.T) {
+	store := config.MemStore()
+	d := testDeps(t, kpxctest.New(t, nil), store)
+	run(d, "db", "add")
+	if runtime.GOOS == "darwin" {
+		installed := false
+		d.Launchctl = func(args ...string) ([]byte, error) {
+			switch args[0] {
+			case "bootstrap":
+				installed = true
+			case "bootout":
+				installed = false
+			case "print":
+				if !installed {
+					return nil, os.ErrNotExist
+				}
+				return []byte("state = running\n\tpid = 7\n"), nil
+			}
+			return nil, nil
+		}
+	} else {
+		t.Skip("service step is darwin-only")
+	}
+	code, out, e := run(d)
+	if code != 0 || strings.Contains(out, "✗") || !strings.Contains(out, "already connected") || !strings.Contains(out, "service installed") || !strings.Contains(out, "daemon socket:") {
+		t.Fatalf("code %d out %q err %q", code, out, e)
 	}
 }

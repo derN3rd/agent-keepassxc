@@ -14,8 +14,18 @@ import (
 func TestServiceInstallCallsLaunchctl(t *testing.T) {
 	d := testDeps(t, kpxctest.New(t, nil), config.MemStore())
 	var calls []string
+	loaded := true // "print" finds the service twice after bootout, then not
+	prints := 0
 	d.Launchctl = func(args ...string) ([]byte, error) {
 		calls = append(calls, strings.Join(args, " "))
+		if args[0] == "print" {
+			if prints++; prints > 2 {
+				loaded = false
+			}
+			if !loaded {
+				return nil, os.ErrNotExist
+			}
+		}
 		return nil, nil
 	}
 	code, _, e := run(d, "service", "install")
@@ -24,12 +34,19 @@ func TestServiceInstallCallsLaunchctl(t *testing.T) {
 	}
 	p := filepath.Join(d.Home, "Library/LaunchAgents/io.github.agentkeepassxc.daemon.plist")
 	uid := strconv.Itoa(os.Getuid())
-	want := []string{"bootout gui/" + uid + "/io.github.agentkeepassxc.daemon", "bootstrap gui/" + uid + " " + p}
+	tgt := "gui/" + uid + "/io.github.agentkeepassxc.daemon"
+	want := []string{"bootout " + tgt, "print " + tgt, "print " + tgt, "print " + tgt, "bootstrap gui/" + uid + " " + p}
 	if strings.Join(calls, "|") != strings.Join(want, "|") {
 		t.Fatalf("calls %v", calls)
 	}
 	if fi, err := os.Stat(p); err != nil || fi.Mode().Perm() != 0o644 {
 		t.Fatalf("plist: %v %v", fi, err)
+	}
+	if b, _ := os.ReadFile(p); string(b) != plist("/opt/akpxc", d.Home) {
+		t.Fatalf("plist on disk: %s", b)
+	}
+	if m, _ := filepath.Glob(p[:len(p)-len(".plist")] + ".*.tmp"); len(m) != 0 {
+		t.Fatalf("temp files left: %v", m)
 	}
 	calls = nil
 	if code, _, _ := run(d, "service", "uninstall"); code != 0 || len(calls) != 1 || !strings.HasPrefix(calls[0], "bootout ") {

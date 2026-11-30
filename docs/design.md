@@ -247,7 +247,7 @@ Every byte covered by any match is redacted. Overlapping matches, also chains of
 - `setup`: one command that does everything. It is idempotent and guides the user step by step:
   1. installs or updates the daemon service (§5.1.1);
   2. connects to the **currently active database** with `associate` (KeePassXC asks the user to name the connection); skipped if the active database is already connected;
-  3. checks the KeePassXC version (≥ 2.8.0), that browser integration is enabled, that the socket is reachable, that "Allow limited access to all entries in connected databases" is on, and warns if "Always allow access" is on. It runs after the connection step so it reflects the new connection;
+  3. checks the KeePassXC version (≥ 2.8.0), that browser integration is enabled, that the socket is reachable, that "Allow limited access to all entries in connected databases" is on, and prints a reminder to keep "Always allow access" off (the protocol cannot report it). It runs after the connection step so it reflects the new connection;
   4. prints the socket path to allow in sandboxed agents.
 
   **Subcommands** for managing parts on their own. `setup` without a subcommand runs all steps.
@@ -332,7 +332,7 @@ Assets: entry fields in KeePassXC. Actor of concern: the AI agent, possibly unde
 
 To steal a secret silently, an agent must bypass **both**: talk to the KeePassXC socket directly **and** automate KeePassXC's Qt dialog through accessibility APIs.
 
-**Important:** ticking "Remember" in KeePassXC for an entry, or enabling "Always allow access", removes the hard gate for that entry (or for all entries). What remains is our prompt, which a hostile agent can bypass (§4.2). `akpxc setup` and `akpxc status` warn about "Always allow access"; the docs explain the trade-off for "Remember".
+**Important:** ticking "Remember" in KeePassXC for an entry, or enabling "Always allow access", removes the hard gate for that entry (or for all entries). What remains is our prompt, which a hostile agent can bypass (§4.2). `akpxc setup` prints a reminder to keep "Always allow access" off (it cannot detect it); the docs explain the trade-off for "Remember".
 
 **Why two prompts per secret instead of one:** neither gate alone covers both bypasses. A future upstream change (§13) could merge them.
 
@@ -457,6 +457,7 @@ Homepage: static site on GitHub Pages from `site/`, no framework. Pages: landing
 | D23 | Prompt layout chosen by the maintainer from real macOS renderings (grouped entries, 'field as NAME') | Easier to scan than one dense line per entry; the reason sits apart from what is requested (§6.3) |
 | D24 | Daemon checks the peer's uid, rejects peers started after accept (PID reuse), and releases secrets only to its own executable | Other users get no answer; a reused PID cannot borrow a session; only `akpxc` run mode receives values (§5.2, §8.4) |
 | D25 | One daemon per user via `flock` on `daemon.lock` next to the socket; only the lock holder removes a stale socket | Two daemons starting together (fallback race) cannot unlink each other's socket (§5.1.1) |
+| D26 | `setup` runs `db add` before `check` | The final check then reflects the new connection (§6.7) |
 
 ## 13. Open items and future work
 

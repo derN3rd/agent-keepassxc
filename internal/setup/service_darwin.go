@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 func userHome() (string, error) {
@@ -89,7 +90,52 @@ func target(suffix string) string {
 	return "gui/" + strconv.Itoa(os.Getuid()) + "/" + suffix
 }
 
+func (d Deps) sleep(t time.Duration) {
+	if d.Sleep != nil {
+		d.Sleep(t)
+		return
+	}
+	time.Sleep(t)
+}
+
+// writePlist writes p atomically through a fresh temp file (no predictable name).
+func writePlist(p, content string) error {
+	f, err := os.CreateTemp(filepath.Dir(p), label+".*.tmp")
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteString(content)
+	if err == nil {
+		err = f.Chmod(0o644)
+	}
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(f.Name(), p)
+	}
+	if err != nil {
+		os.Remove(f.Name())
+	}
+	return err
+}
+
+// bootout unloads the service and waits until launchctl no longer knows it.
+func bootout(d Deps) {
+	_, _ = d.Launchctl("bootout", target(label)) // not loaded yet is fine
+	for i := 0; i < 30; i++ {
+		if _, err := d.Launchctl("print", target(label)); err != nil {
+			return
+		}
+		d.sleep(100 * time.Millisecond)
+	}
+}
+
 func service(sub string, stdout, stderr io.Writer, d Deps) int {
+	const again = "run 'akpxc setup service install' again from a terminal in your login session"
 	switch sub {
 	case "status":
 		st, _ := serviceState(d)
@@ -97,38 +143,32 @@ func service(sub string, stdout, stderr io.Writer, d Deps) int {
 		return 0
 	case "install":
 		if !filepath.IsAbs(d.Home) {
-			return fail(stderr, 1, "no home directory for the current user")
+			return fail(stderr, 1, "no home directory for the current user; check your user account, then %s", again)
 		}
 		exe, err := d.Exe()
-		if err != nil || !filepath.IsAbs(exe) {
-			return fail(stderr, 1, "cannot resolve the akpxc binary path: %v", err)
+		if err == nil && !filepath.IsAbs(exe) {
+			err = fmt.Errorf("%q is not an absolute path", exe)
+		}
+		if err != nil {
+			return fail(stderr, 1, "cannot resolve the akpxc binary path: %v; run akpxc by its full path, then %s", err, again)
 		}
 		p := plistPath(d)
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			return fail(stderr, 1, "%v", err)
+			return fail(stderr, 1, "%v; fix the permissions of ~/Library/LaunchAgents, then %s", err, again)
 		}
-		tmp := p + ".tmp"
-		if err := os.WriteFile(tmp, []byte(plist(exe, d.Home)), 0o644); err != nil {
-			return fail(stderr, 1, "%v", err)
+		if err := writePlist(p, plist(exe, d.Home)); err != nil {
+			return fail(stderr, 1, "%v; fix the permissions of ~/Library/LaunchAgents, then %s", err, again)
 		}
-		if err := os.Chmod(tmp, 0o644); err != nil { // WriteFile honours the umask
-			os.Remove(tmp)
-			return fail(stderr, 1, "%v", err)
-		}
-		if err := os.Rename(tmp, p); err != nil {
-			os.Remove(tmp)
-			return fail(stderr, 1, "%v", err)
-		}
-		_, _ = d.Launchctl("bootout", target(label)) // not loaded yet is fine
+		bootout(d)
 		if out, err := d.Launchctl("bootstrap", "gui/"+strconv.Itoa(os.Getuid()), p); err != nil {
-			return fail(stderr, 1, "launchctl bootstrap failed: %s; run 'akpxc setup service install' again from a logged-in terminal", strings.TrimSpace(string(out)))
+			return fail(stderr, 1, "launchctl bootstrap failed: %s; %s", strings.TrimSpace(string(out)), again)
 		}
 		fmt.Fprintf(stdout, "✓ service installed (%s)\n", exe)
 		return 0
 	case "uninstall":
 		_, _ = d.Launchctl("bootout", target(label))
 		if err := os.Remove(plistPath(d)); err != nil && !os.IsNotExist(err) {
-			return fail(stderr, 1, "%v", err)
+			return fail(stderr, 1, "%v; remove %s by hand", err, plistPath(d))
 		}
 		fmt.Fprintln(stdout, "✓ service removed")
 		return 0

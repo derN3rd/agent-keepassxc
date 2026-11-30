@@ -5,6 +5,7 @@ package setup
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -18,6 +19,7 @@ import (
 	"github.com/derN3rd/agent-keepassxc/internal/daemon"
 	"github.com/derN3rd/agent-keepassxc/internal/kpxc"
 	"github.com/derN3rd/agent-keepassxc/internal/transport"
+	"github.com/zalando/go-keyring"
 )
 
 const (
@@ -34,6 +36,7 @@ type Deps struct {
 	Home       string
 	SocketPath func() (string, error)
 	LoadAdmin  func() (config.Admin, []string)
+	Sleep      func(time.Duration) // nil means time.Sleep
 }
 
 // DefaultDeps wires the real system.
@@ -84,8 +87,8 @@ func Run(args []string, stdout, stderr io.Writer, d Deps) int {
 			return dbAdd(stdout, stderr, d)
 		case len(rest) == 1 && rest[0] == "list":
 			return dbList(stdout, stderr, d)
-		case len(rest) == 2 && rest[0] == "remove":
-			return dbRemove(rest[1], stdout, stderr, d)
+		case (len(rest) == 2 || len(rest) == 3) && rest[0] == "remove":
+			return dbRemove(rest[1:], stdout, stderr, d)
 		}
 	case "sandbox":
 		if len(rest) <= 1 {
@@ -157,7 +160,7 @@ func reachErr(stderr io.Writer, err error) int {
 	if errors.Is(err, kpxc.ErrLocked) {
 		return fail(stderr, 4, "the KeePassXC database is locked; unlock KeePassXC and run 'akpxc setup db add' again")
 	}
-	return fail(stderr, 1, "%v", err)
+	return fail(stderr, 1, "%v; run 'akpxc setup db add' again", err)
 }
 
 func dbAdd(stdout, stderr io.Writer, d Deps) int {
@@ -165,7 +168,7 @@ func dbAdd(stdout, stderr io.Writer, d Deps) int {
 	defer cancel()
 	assocs, err := d.Store.Load()
 	if err != nil {
-		return fail(stderr, 1, "read stored connections: %v", err)
+		return fail(stderr, 1, "read stored connections: %v; check that your keychain is unlocked, then run this again", err)
 	}
 	c, err := connect(ctx, d)
 	if err != nil {
@@ -187,7 +190,10 @@ func dbAdd(stdout, stderr io.Writer, d Deps) int {
 		return reachErr(stderr, err)
 	}
 	if err := d.Store.Save(append(assocs, na)); err != nil {
-		return fail(stderr, 1, "could not store the connection (too many connections for the keychain?): %v; remove one with 'akpxc setup db remove <name>'", err)
+		if errors.Is(err, keyring.ErrSetDataTooBig) {
+			return fail(stderr, 1, "too many connections for the keychain; remove one with 'akpxc setup db remove <name>' and run 'akpxc setup db add' again")
+		}
+		return fail(stderr, 1, "could not store the connection: %v; check that your keychain is unlocked, then run 'akpxc setup db add' again", err)
 	}
 	fmt.Fprintf(stdout, "✓ connected %q (database %s)\n", na.Name, short(na.DBHash))
 	return 0
@@ -196,7 +202,7 @@ func dbAdd(stdout, stderr io.Writer, d Deps) int {
 func dbList(stdout, stderr io.Writer, d Deps) int {
 	assocs, err := d.Store.Load()
 	if err != nil {
-		return fail(stderr, 1, "read stored connections: %v", err)
+		return fail(stderr, 1, "read stored connections: %v; check that your keychain is unlocked, then run this again", err)
 	}
 	if len(assocs) == 0 {
 		fmt.Fprintln(stdout, "no connections; run 'akpxc setup db add'")
@@ -208,22 +214,37 @@ func dbList(stdout, stderr io.Writer, d Deps) int {
 	return 0
 }
 
-func dbRemove(name string, stdout, stderr io.Writer, d Deps) int {
+func dbRemove(args []string, stdout, stderr io.Writer, d Deps) int {
+	name, prefix := args[0], ""
+	if len(args) == 2 {
+		prefix = strings.ToLower(args[1])
+		if len(prefix) < 4 {
+			return fail(stderr, 2, "hash prefix %q is too short; use at least 4 characters from 'akpxc setup db list'", prefix)
+		}
+	}
 	assocs, err := d.Store.Load()
 	if err != nil {
-		return fail(stderr, 1, "read stored connections: %v", err)
+		return fail(stderr, 1, "read stored connections: %v; check that your keychain is unlocked, then run this again", err)
 	}
-	var keep []kpxc.Association
+	var keep, match []kpxc.Association
 	for _, a := range assocs {
-		if a.Name != name {
+		if a.Name == name && strings.HasPrefix(strings.ToLower(a.DBHash), prefix) {
+			match = append(match, a)
+		} else {
 			keep = append(keep, a)
 		}
 	}
-	if len(keep) == len(assocs) {
-		return fail(stderr, 2, "no connection named %q; run 'akpxc setup db list'", name)
+	switch {
+	case len(match) == 0:
+		return fail(stderr, 2, "no connection named %q matches; run 'akpxc setup db list'", name)
+	case len(match) > 1:
+		for _, a := range match {
+			fmt.Fprintf(stdout, "%s\t%s\t%s\n", a.Name, short(a.DBHash), a.Created.Format("2006-01-02"))
+		}
+		return fail(stderr, 2, "%d connections are named %q; run 'akpxc setup db remove %s <hash-prefix>' with one of the hashes above", len(match), name, name)
 	}
 	if err := d.Store.Save(keep); err != nil {
-		return fail(stderr, 1, "store connections: %v", err)
+		return fail(stderr, 1, "store connections: %v; check that your keychain is unlocked, then run this again", err)
 	}
 	fmt.Fprintf(stdout, "removed %q. Also remove it in KeePassXC: Database → Database Settings → Browser Integration → select %q → Remove.\n", name, name)
 	return 0
@@ -239,13 +260,14 @@ func sandbox(args []string, stdout, stderr io.Writer, d Deps) int {
 	}
 	p, err := d.SocketPath()
 	if err != nil {
-		return fail(stderr, 1, "%v", err)
+		return fail(stderr, 1, "%v; run this command again from your own terminal", err)
 	}
 	fmt.Fprintf(stdout, "daemon socket: %s\n", p)
 	if agent == "codex" {
 		fmt.Fprintln(stdout, "Codex: the setting to allow a Unix socket is not confirmed yet; allow this path in your sandbox configuration if Codex blocks it.")
 		return 0
 	}
-	fmt.Fprintf(stdout, "Claude Code: add this to ~/.claude/settings.json\n{\"sandbox\": {\"network\": {\"allowUnixSockets\": [%q]}}}\n", p)
+	jp, _ := json.Marshal(p)
+	fmt.Fprintf(stdout, "Claude Code: add this to ~/.claude/settings.json\n{\"sandbox\": {\"network\": {\"allowUnixSockets\": [%s]}}}\n", jp)
 	return 0
 }

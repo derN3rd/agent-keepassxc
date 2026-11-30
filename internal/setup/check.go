@@ -14,6 +14,8 @@ import (
 
 // versionOK reports whether v is at least 2.8.0.
 func versionOK(v string) bool {
+	v, _, _ = strings.Cut(v, "-")
+	v, _, _ = strings.Cut(v, "+")
 	var n [3]int
 	for i, p := range strings.SplitN(v, ".", 3) {
 		x, err := strconv.Atoi(p)
@@ -44,8 +46,9 @@ func check(stdout io.Writer, d Deps) int {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	assocs, err := d.Store.Load()
+	loadErr := err
 	if err != nil {
-		line(false, "stored connections unreadable", "check your keychain: "+err.Error())
+		line(false, "stored connections unreadable", "check that your keychain is unlocked: "+err.Error())
 	} else {
 		line(len(assocs) > 0, fmt.Sprintf("%d stored connection(s)", len(assocs)), "run 'akpxc setup db add'")
 	}
@@ -64,6 +67,7 @@ func check(stdout io.Writer, d Deps) int {
 			line(err == nil, "search allowed", entriesHint(err))
 		case errors.Is(err, kpxc.ErrLocked):
 			line(false, "database locked", "unlock KeePassXC")
+		case loadErr != nil: // already reported
 		case errors.Is(err, kpxc.ErrNotAssociated):
 			line(false, "active database not connected", "run 'akpxc setup db add'")
 		default:
@@ -88,5 +92,5 @@ func entriesHint(err error) string {
 	if errors.Is(err, kpxc.ErrEntriesDisabled) {
 		return `enable "Allow limited access to all entries in connected databases" in KeePassXC → Settings → Browser Integration → Advanced`
 	}
-	return fmt.Sprint(err)
+	return fmt.Sprintf("%v; run 'akpxc setup check' again", err)
 }
