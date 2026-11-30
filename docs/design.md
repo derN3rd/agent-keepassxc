@@ -75,17 +75,22 @@ The decisive property: **the secret-release decision happens inside KeePassXC, n
 
 The flip side, stated plainly: **our own prompt can never be a hard boundary against a hostile agent.** An agent that deliberately wants to bypass `akpxc` can do what `akpxc` does and speak the protocol itself. Our prompt exists for informed consent (field-level detail) and to stop cooperative or over-eager agents. The hard boundary is KeePassXC's dialog. This is why §8.2 warns against "Remember" and "Always allow access".
 
-### 4.3 Protocol facts we rely on (verified against KeePassXC 2.8.0 source)
+### 4.3 Protocol facts we rely on (verified against KeePassXC 2.8.0 source and a live 2.8.0 spike)
 
 - Messages are JSON, encrypted with NaCl `crypto_box` (X25519 + XSalsa20-Poly1305). Go: `golang.org/x/crypto/nacl/box`.
+- **Framing:** raw JSON objects on the socket, no length prefix. The `change-public-keys` reply carries `version` (e.g. `"2.8.0"`). Error replies are unencrypted `{action, errorCode (string), error}` with no `nonce` and no `message`. In a successful reply the outer nonce is the request nonce incremented as a little-endian integer; the decrypted inner object also carries `nonce`, `version`, `hash`, and `success`.
+- **Same-connection association:** `get-database-entries` and `get-logins` fail with error 8 ("KeePassXC association failed") unless `associate` or `test-associate` succeeded earlier **on the same connection**. Every new connection runs `test-associate` first.
 - **Association**: the client sends an identification public key; KeePassXC asks the user to name the connection and returns a database ID. Note: only the *public* identification key is checked, and it is also stored in the database's custom data. Possession of the association data is therefore **not** a strong secret (see §8).
-- **`get-database-entries`** (2.8.0+): returns `title`, `uuid`, `url` of all entries (recycle bin excluded). No passwords. **No KeePassXC dialog.** Disabled by default; the user must enable "Allow get-database-entries request" in KeePassXC's browser integration settings (`Browser/AllowGetDatabaseEntriesRequest`). Source: `src/browser/BrowserAction.cpp`, `BrowserService::getDatabaseEntries`.
-- **`get-logins`** with URL `keepassxc://by-uuid/<uuid>` (or `keepassxc://by-path/<path>`) selects exactly one entry (`BrowserService::shouldIncludeEntry`).
+- **`get-database-entries`** (2.8.0+): returns `title`, `uuid`, `url` of all entries (recycle bin excluded). No passwords. **No KeePassXC dialog.** Disabled by default; the user must enable "Allow limited access to all entries in connected databases (ignores site access restrictions)" in KeePassXC → Settings → Browser Integration → Advanced (`Browser/AllowGetDatabaseEntriesRequest`). With the setting off the reply is error 19 ("Access to all entries is denied"). On success the inner object has `entries: [{title, url, uuid}]`; `uuid` is 32 lower-case hex characters. No group. Source: `src/browser/BrowserAction.cpp`, `BrowserService::getDatabaseEntries`.
+- **`associate`** shows KeePassXC's dialog. The returned `id` is the name the user typed; the inner reply also has `hash` (the database hash).
+- **`get-logins`** with URL `keepassxc://by-uuid/<32 hex>` or `keepassxc://by-path/<path>` selects exactly one entry (`BrowserService::shouldIncludeEntry`). The path is the group path below the root plus the title, joined by `/`, no leading slash (e.g. `Internet/GitHub`). Titles may contain `: `.
+- **Deny and not found:** if the user clicks Deny in KeePassXC's access dialog, the reply is a success with `count: 0` and empty `entries` (not error 15). A nonexistent UUID gives error 15 ("No logins found") with no dialog. Both map to one error in `akpxc` (denied or not found).
+- **Locked database:** every request (`test-associate`, `get-database-entries`, `get-logins`) returns error 1 ("Database not opened") immediately. `"triggerUnlock": "true"` inside the encrypted message has no effect. In the **outer** (unencrypted) object of `test-associate` it makes KeePassXC show its unlock window, but the reply is still error 1 at once; it does not wait. So on error 1 `akpxc` sends one `test-associate` with the outer `triggerUnlock`, then fails with exit 4 and tells the agent to ask the user to unlock KeePassXC and retry.
 - **Access dialog**: for an entry not yet allowed, KeePassXC shows its access dialog, unless the user enabled "Always allow access" (`Browser/AlwaysAllowAccess`, default off) or previously ticked "Remember" for that entry and host.
-- **What `get-logins` returns per entry** (`BrowserService::prepareEntry`): `login`, `password`, `name`, `uuid`, `group`, `totp` (current code, if configured), `expired`, and `stringFields` = **only custom attributes whose name starts with `KPH: `**, and only if "Return advanced string fields" is enabled (`Browser/SupportKphFields`, default on).
+- **What `get-logins` returns per entry** (`BrowserService::prepareEntry`; reply shape `{count, entries, hash, id, success, version, nonce}`): `login`, `password`, `name`, `uuid`, `group`, `totp` (current code, if configured), `expired` (absent when the entry is not expired), and `stringFields` = a list of single-key objects, `[{"KPH: <name>": value}]`, **only custom attributes whose name starts with `KPH: `**, and only if "Return advanced string fields" is enabled (`Browser/SupportKphFields`, default on).
   - Consequence 1: **KeePassXC approves whole entries, not fields.** Field-level selection is done by `akpxc` (§6.3).
   - Consequence 2: **custom attributes must be named `KPH: <name>`** to be reachable (e.g. `KPH: Recovery Code`). Notes and attachments are not reachable. See §13 for the planned upstream improvement.
-- **`get-totp` by UUID has no access check** in 2.8.0 (`BrowserAction::handleGetTotp`). Any associated client can read current TOTP codes of any entry without a dialog. `akpxc` never uses `get-totp`; it reads TOTP from the approved `get-logins` response. We should verify this behaviour and report it upstream responsibly.
+- **`get-totp` by UUID has no access check** in 2.8.0 (`BrowserAction::handleGetTotp`). Any associated client can read current TOTP codes of any entry without a dialog. `akpxc` never uses `get-totp`; it reads TOTP from the approved `get-logins` response. We should report this upstream responsibly.
 - **Multiple databases:** each database has its own association (stored in the database's custom data). `get-logins` takes a list of association keys and searches every open, associated database if "Search in all opened databases" is on (`searchInAllDatabases`), else only the active one. `get-database-entries` always covers only the **active** database (`BrowserService::getDatabase`).
 - KeePassXC shows only **one access dialog at a time** (`m_dialogActive`); a concurrent `get-logins` returns nothing. The daemon therefore serializes all KeePassXC requests.
 
@@ -138,7 +143,7 @@ The daemon listens on a user-private socket (`0700` directory; on Windows a pipe
 A **session** is one running agent instance. Grants and secrets belong to a session and are never visible to other sessions.
 
 - The daemon identifies the caller from the socket's peer credentials, which the caller cannot forge: `LOCAL_PEERPID` (macOS), `SO_PEERCRED` (Linux), `GetNamedPipeClientProcessId` (Windows).
-- It walks the process tree upward to the first process whose executable matches a known agent (`claude`, `codex`, `gemini`, `opencode`, `cursor-agent`, `aider`, `goose`, `amp`, …; the list lives in code). If none matches, the session is the grandparent of `akpxc` (the process that spawned the agent's shell).
+- It walks the process tree upward to the first process whose executable matches a known agent (`claude`, `codex`, `gemini`, `opencode`, `cursor-agent`, `aider`, `goose`, `amp`, …; the list lives in code). Detection uses `argv[0]` as well as the executable path, because some agents run from versioned executables (Claude Code's executable is `~/.local/share/claude/versions/<version>`; `argv[0]` is `~/.local/bin/claude`). If none matches, the session is the grandparent of `akpxc` (the process that spawned the agent's shell).
 - Session key = `(pid, process start time)`, so PID reuse cannot inherit a session.
 - When the session process exits, the daemon drops everything belonging to it (liveness check every 15 seconds and on every request).
 - Every approval prompt shows where the request comes from:
@@ -161,7 +166,7 @@ Prints the agent guide (`docs/agent-guide.md`, embedded into the binary with `go
 
 ### 6.2 `akpxc search <query> [--json]`
 
-- First call in a session triggers an approval prompt: "*Claude Code wants to search entry titles and URLs in KeePassXC for 5 minutes.*" After approval, searches are free for 5 minutes. After expiry, the next search prompts again.
+- First call in a session triggers an approval prompt: "*allow Claude Code in T3 Code · ~/git/shop to search entry titles and URLs in KeePassXC for 5 minutes.*" (macOS prepends "akpxc is trying to ", §7.2) After approval, searches are free for 5 minutes. After expiry, the next search prompts again.
 - Fetches `get-database-entries`, filters locally (case-insensitive substring on title and URL), prints `uuid`, `title`, `url` (tab-separated, or JSON with `--json`).
 
 **Why a grant instead of a prompt per search:** search results contain no secrets, and agents often refine queries. A prompt per search would train users to approve blindly, which hurts security more than a short grant.
@@ -183,13 +188,13 @@ Requests secrets and binds them to names for this session.
 2. **Approval prompt (ours, §7):** one prompt per `env` call, covering all entries and fields in it, for example:
 
    ```
-   Claude Code (~/git/shop) wants to read from KeePassXC:
+   allow Claude Code in T3 Code · ~/git/shop to read from KeePassXC:
      "GitHub" (https://github.com) → username → GH_USER, password → GH_PASS
    Valid for 5 minutes.
    Agent's stated reason (unverified): "push release tag"
    ```
 
-   This is where you deny a request that asks for more fields than needed (e.g. a recovery code when username and password suffice).
+   macOS shows this after "akpxc is trying to " (§7.2). This is where you deny a request that asks for more fields than needed (e.g. a recovery code when username and password suffice).
 3. **KeePassXC access dialog:** `get-logins` per entry. KeePassXC shows its own dialog unless the entry is remembered (§8.2 explains why we keep this second step).
 4. The daemon keeps **only the requested fields** and discards the rest of the response immediately.
 5. If a requested field does not exist, the call fails and lists the entry's available field **names** (never values).
@@ -233,7 +238,7 @@ Every byte covered by any match is redacted. Overlapping matches, also chains of
   1. installs or updates the daemon service (§5.1.1);
   2. checks the KeePassXC version (≥ 2.8.0), that browser integration is enabled, and that the socket is reachable;
   3. connects to the **currently active database** with `associate` (KeePassXC asks the user to name the connection);
-  4. checks "Allow get-database-entries" is on, and warns if "Always allow access" is on;
+  4. checks "Allow limited access to all entries in connected databases" is on, and warns if "Always allow access" is on;
   5. prints the socket path to allow in sandboxed agents.
 
   **Subcommands** for managing parts on their own. `setup` without a subcommand runs all steps.
@@ -282,7 +287,7 @@ The agent must not be able to approve its own request: not by clicking, typing, 
 | Linux | `pkcheck --allow-user-interaction` for action `io.github.agentkeepassxc.approve` (`auth_self`, never `auth_self_keep`); request details passed via `--detail` and shown in the message | The polkit agent asks for the user's password or fingerprint (PAM / fprintd) |
 | Windows | `UserConsentVerifier.RequestVerificationAsync(message)` (Windows Hello) | Needs PIN, face, or fingerprint |
 
-The request summary (agent, entries, fields, env names, TTL, reason) is the prompt's message text.
+The request summary (agent, entries, fields, env names, TTL, reason) is the prompt's message text. On macOS the full multi-line reason (about 600 characters, 8 lines) is shown wrapped and untruncated, as "akpxc is trying to <reason>" followed by "Enter the password for the user "<full name>" to continue with akpxc." The copy is therefore written to read naturally after "akpxc is trying to " (D21).
 
 **Why not our own dialog window with a "do not capture" flag** (`NSWindow.sharingType = .none`, `SetWindowDisplayAffinity`)? Capture exclusion is not uniformly honoured by all capture APIs and offers no protection against clicking. A plain "Allow" button can be pressed by accessibility automation. OS user verification solves the actual problem, and since **prompts never contain secret values**, a screen recording of a prompt leaks nothing.
 
@@ -437,10 +442,22 @@ Homepage: static site on GitHub Pages from `site/`, no framework. Pages: landing
 | D18 | No Yes/No approval mode; Touch ID with password fallback | A button can be clicked by GUI-automation agents (§7.2) |
 | D19 | `setup` adds database connections instead of switching | The protocol supports several associations; no re-setup when switching tabs (§6.7) |
 | D20 | Redact the union of all matches, not the longest match at each position | A greedy scan leaks the tail of a secret that overlaps an earlier, shorter one (`ab` then `bcdef` in `abcdef`) (§6.6) |
+| D21 | Prompt copy is phrased to follow macOS's "<app> is trying to" prefix | macOS prepends it to the reason (§7.2) |
 
 ## 13. Open items and future work
 
-- **Verify before implementing** (spike): LocalAuthentication from a non-bundled CLI binary and the reason length shown; `pkcheck` detail substitution in messages; `keepassxc://by-path/` path format; behaviour with multiple open databases (`searchInAllDatabases`).
+- **Spike results (2026-11-30)** (KeePassXC 2.8.0, macOS 27.2, Apple Silicon, throwaway database):
+  - P1: socket framing is raw JSON; error replies are unencrypted with no nonce (§4.3).
+  - P2: `get-database-entries` and `get-logins` need `associate`/`test-associate` on the same connection (error 8 otherwise).
+  - P3: `get-database-entries` is off by default (error 19); the setting has a different label in 2.8.0 (§4.3).
+  - P4: `associate` shows KeePassXC's dialog; `id` is the name the user typed.
+  - P5: `get-logins` returns only `KPH: ` attributes, as a list of single-key objects; `totp` is the current code.
+  - P6: `by-uuid/<32hex>` and `by-path/Group/Title` each select exactly one entry; titles may contain `: `.
+  - P7: Deny gives success with `count: 0`; an unknown UUID gives error 15.
+  - P8: locked database gives error 1 at once; only the outer `triggerUnlock` shows the unlock window, without waiting.
+  - L1: LocalAuthentication works from an unbundled CLI binary and from a LaunchAgent (the plist needs `RunAtLoad`); without Touch ID macOS falls back to the login password; the full reason is shown; Cancel gives `LAErrorUserCancel`.
+  - A1: Claude Code runs from a versioned executable, so detection matches `argv[0]` (§5.2); Codex runs as native `codex`; the GUI app above the agent is the host app of Claude Code.
+- **Still unverified:** behaviour with several open databases (`searchInAllDatabases`); Linux `pkcheck` detail substitution in messages; the Codex sandbox setting that allows a Unix socket.
 - **Upstream proposal to KeePassXC:** a request that returns selected fields (including any custom attribute, not only `KPH: `) and shows the requested field names in KeePassXC's own dialog. This would merge both gates into one prompt (§8.2). Also report the `get-totp` access-check gap.
 - Per-secret command allowlists (e.g. `GH_TOKEN` only for `curl` to `api.github.com`).
 - Linux Secret Service backend (option D) for users without KeePassXC browser integration.
