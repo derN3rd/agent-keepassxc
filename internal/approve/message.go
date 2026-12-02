@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -19,8 +18,7 @@ const (
 	MaxMessageRunes = 400
 	MaxPromptLines  = 20
 
-	macPrefix   = "akpxc is trying to " // macOS prepends this to the first line
-	colsPerLine = 26                    // conservative; measured ~28–30
+	colsPerLine = 26 // conservative; measured ~28–30 (English)
 )
 
 // Per-part caps, applied before the length check. Longer text is cut with "…".
@@ -61,33 +59,44 @@ func Validate(r Request) error {
 	if n := utf8.RuneCountInString(text); n > MaxMessageRunes {
 		return fmt.Errorf("%w: %d characters, limit %d", ErrTooLong, n, MaxMessageRunes)
 	}
-	if n := wrappedLines(macPrefix + text); n > MaxPromptLines {
+	if n := wrappedLines(onMac(textsFor(r.Lang), text)); n > MaxPromptLines {
 		return fmt.Errorf("%w: about %d lines, limit %d", ErrTooLong, n, MaxPromptLines)
 	}
 	return nil
 }
 
-// wrappedLines estimates how many lines macOS needs to show text. Every
-// non-ASCII rune counts as two columns: CJK, fullwidth and emoji take about
-// two, and overcounting the rest only rejects early.
+// wrappedLines estimates how many lines macOS needs to show text.
 func wrappedLines(text string) int {
 	n := 0
 	for _, line := range strings.Split(text, "\n") {
 		cols := 0
 		for _, r := range line {
-			cols++
-			if r >= utf8.RuneSelf {
-				cols++
-			}
+			cols += width(r)
 		}
 		n += max(1, (cols+colsPerLine-1)/colsPerLine)
 	}
 	return n
 }
 
-// Message returns the prompt text for r, written to follow macOS's
-// "akpxc is trying to " (design §6.3, §7.2). It returns "" when Validate
-// fails; approvers deny those requests.
+// width estimates a rune's columns. Latin, Cyrillic, Greek, and Devanagari
+// letters take about one; everything else (CJK, Hangul, fullwidth forms,
+// emoji, symbols) counts as two, because undercounting would let macOS cut
+// the TTL and reason off the prompt, while overcounting only rejects early.
+func width(r rune) int {
+	switch {
+	case r < utf8.RuneSelf:
+		return 1
+	case r >= 0xFF00 && r <= 0xFFEF: // fullwidth Latin is in unicode.Latin
+		return 2
+	case unicode.In(r, unicode.Latin, unicode.Cyrillic, unicode.Greek, unicode.Devanagari):
+		return 1
+	}
+	return 2
+}
+
+// Message returns the prompt text for r in r.Lang, written to continue
+// macOS's own sentence ("akpxc is trying to …", design §6.3, §7.2). It
+// returns "" when Validate fails; approvers deny those requests.
 func Message(r Request) string {
 	if Validate(r) != nil {
 		return ""
@@ -95,27 +104,30 @@ func Message(r Request) string {
 	return render(r)
 }
 
+// render builds the prompt text. Agent- and database-supplied text goes in
+// only as arguments, never as a format string.
 func render(r Request) string {
-	origin := capped(r.Origin, maxOrigin)
+	t := textsFor(r.Lang)
+	origin, ttl := capped(r.Origin, maxOrigin), duration(t, r.TTL)
 	if r.Kind == KindSearch {
-		return "allow " + origin + " to search entry titles and URLs in KeePassXC for " + duration(r.TTL)
+		return fmt.Sprintf(t.Search, origin, ttl)
 	}
 
 	var b strings.Builder
-	b.WriteString("allow " + origin + " to read these KeePassXC fields for " + duration(r.TTL) + ":\n")
+	b.WriteString(fmt.Sprintf(t.Read, origin, ttl) + "\n")
 	for _, it := range r.Items {
 		b.WriteString("\n" + capped(it.Label, MaxLabel))
 		for _, f := range it.Fields {
-			b.WriteString("\n   " + capped(f.Field, maxField) + " as " + capped(f.Name, maxName))
+			b.WriteString("\n   " + fmt.Sprintf(t.Field, capped(f.Field, maxField), capped(f.Name, maxName)))
 		}
 	}
 	if r.TOTP {
-		b.WriteString("\nTOTP codes expire after about 30 seconds") // macOS adds a period when it is last
+		b.WriteString("\n" + t.TOTP) // macOS adds a period when it is last
 	}
 	// macOS ends the prompt with a period; drop ours to avoid "..".
 	reason := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(clean(r.Reason)), "."))
 	if reason = capped(reason, maxReason); reason != "" {
-		b.WriteString("\n\nReason given by the agent (unverified): " + reason)
+		b.WriteString("\n\n" + fmt.Sprintf(t.Reason, reason))
 	}
 	return b.String()
 }
@@ -153,16 +165,16 @@ func SafeURL(rawURL string) string {
 	return ""
 }
 
-// duration renders whole minutes as "N minutes" and anything else as a Go
-// duration string.
-func duration(d time.Duration) string {
+// duration renders whole minutes in t's words ("5 minutes") and anything
+// else as a Go duration string ("1m30s").
+func duration(t texts, d time.Duration) string {
 	if d <= 0 || d%time.Minute != 0 {
 		return d.String()
 	}
 	if d == time.Minute {
-		return "1 minute"
+		return t.Minute
 	}
-	return strconv.FormatInt(int64(d/time.Minute), 10) + " minutes"
+	return fmt.Sprintf(t.Minutes, int64(d/time.Minute))
 }
 
 // capped cleans s and cuts it to n runes, marking the cut with "…".

@@ -42,6 +42,7 @@ type Request struct {
 	TTL    time.Duration
 	TOTP   bool   // a TOTP code is requested
 	Reason string // the agent's own, unverified words
+	Lang   string // prompt language from UserLang; "" means English
 }
 
 // Approver shows an approval prompt and blocks until the user answers or ctx

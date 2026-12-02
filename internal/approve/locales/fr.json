@@ -1,0 +1,11 @@
+{
+  "macos": "« %@ » souhaite %@.",
+  "search": "autoriser %[1]s à rechercher dans les titres et URL des entrées KeePassXC pendant %[2]s",
+  "read": "autoriser %[1]s à lire ces champs KeePassXC pendant %[2]s :",
+  "field": "%[1]s comme %[2]s",
+  "totp": "Les codes TOTP expirent après environ 30 secondes",
+  "reason": "Motif indiqué par l’agent (non vérifié) : %[1]s",
+  "minute": "1 minute",
+  "minutes": "%[1]d minutes",
+  "source": "c8c343857b00"
+}

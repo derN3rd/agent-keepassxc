@@ -1,0 +1,11 @@
+{
+  "macos": "%@正在尝试%@。",
+  "search": "允许 %[1]s 在 %[2]s 内搜索 KeePassXC 中的条目标题和网址",
+  "read": "允许 %[1]s 在 %[2]s 内读取以下 KeePassXC 字段：",
+  "field": "%[1]s 作为 %[2]s",
+  "totp": "TOTP 验证码约 30 秒后过期",
+  "reason": "智能体给出的理由（未经验证）：%[1]s",
+  "minute": "1 分钟",
+  "minutes": "%[1]d 分钟",
+  "source": "c8c343857b00"
+}

@@ -1,0 +1,11 @@
+{
+  "macos": "%@에서 다음 동작을 시도함: %@",
+  "search": "%[1]s에게 %[2]s 동안 KeePassXC 항목 제목 및 URL 검색 허용",
+  "read": "%[1]s에게 %[2]s 동안 다음 KeePassXC 필드 읽기 허용:",
+  "field": "%[1]s(%[2]s 이름으로)",
+  "totp": "TOTP 코드는 약 30초 후 만료됨",
+  "reason": "에이전트가 제시한 이유(미검증): %[1]s",
+  "minute": "1분",
+  "minutes": "%[1]d분",
+  "source": "c8c343857b00"
+}

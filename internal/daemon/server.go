@@ -348,6 +348,7 @@ func RunDaemon(fallback bool) error {
 	defer ln.Close()
 	st := NewState(newKeePass(config.KeyringStore(), transport.DialKeePassXC), approve.System(), cfg, nil)
 	st.warnings = warnings
+	st.lang = approve.UserLang() // read once; a language change takes effect after the next login
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

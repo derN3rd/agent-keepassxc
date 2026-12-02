@@ -1,0 +1,11 @@
+{
+  "macos": "%@ şu işlemi yapmaya çalışıyor: %@.",
+  "search": "%[1]s ajanına %[2]s boyunca KeePassXC'deki girdi başlıklarını ve URL'leri arama izni vermek",
+  "read": "%[1]s ajanına %[2]s boyunca şu KeePassXC alanlarını okuma izni vermek:",
+  "field": "%[2]s olarak %[1]s",
+  "totp": "TOTP kodları yaklaşık 30 saniye geçerlidir",
+  "reason": "Ajanın belirttiği neden (doğrulanmadı): %[1]s",
+  "minute": "1 dakika",
+  "minutes": "%[1]d dakika",
+  "source": "c8c343857b00"
+}

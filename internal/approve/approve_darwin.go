@@ -5,6 +5,7 @@ package approve
 #cgo LDFLAGS: -framework LocalAuthentication -framework Foundation
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 #import <Foundation/Foundation.h>
 #import <LocalAuthentication/LocalAuthentication.h>
 
@@ -32,6 +33,13 @@ static inline void *akpxc_la_start(const char *reason, uintptr_t handle, long *c
 		akpxcLAReply(handle, ok ? 0 : ((e && e.code != 0) ? (long)e.code : LAErrorAuthenticationFailed));
 	}];
 	return (void *)CFBridgingRetain(ctx);
+}
+
+// akpxc_preferred_language returns the user's first preferred language
+// (e.g. "de-DE") as a malloc'ed string, or NULL.
+static inline char *akpxc_preferred_language(void) {
+	NSString *l = [[NSLocale preferredLanguages] firstObject];
+	return l ? strdup(l.UTF8String) : NULL;
 }
 
 static inline void akpxc_la_invalidate(void *ref) {
@@ -87,6 +95,17 @@ func (localAuth) Approve(ctx context.Context, r Request) error {
 		C.akpxc_la_invalidate(ref) // closes the prompt; the reply then arrives and is dropped
 		return ctxErr(ctx)
 	}
+}
+
+// preferredLanguage returns the user's first preferred language, the one
+// macOS shows its own prompt text in.
+func preferredLanguage() string {
+	c := C.akpxc_preferred_language()
+	if c == nil {
+		return ""
+	}
+	defer C.free(unsafe.Pointer(c))
+	return C.GoString(c)
 }
 
 //export akpxcLAReply

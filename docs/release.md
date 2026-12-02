@@ -40,6 +40,8 @@ Run this by hand before every release.
     Expect: `installed, running (pid N)`.
 13. **LaunchAgent plist.** Run `plutil -p ~/Library/LaunchAgents/io.github.agentkeepassxc.daemon.plist`.
     Expect: `RunAtLoad` is `true` and `ProcessType` is `Interactive`. Without `RunAtLoad` the job never starts.
+14. **Prompt language.** In System Settings → General → Language & Region, move Deutsch to the top of Preferred Languages, log out and in, and run `akpxc search A`.
+    Expect: the whole prompt is German and reads as one sentence: „akpxc“ möchte … erlauben, 5 Minuten lang Titel und URLs von Einträgen in KeePassXC zu durchsuchen. Move your language back afterwards.
 
 Record the result (date, macOS version, KeePassXC version, pass/fail per item) in the PR description.
 

@@ -1,0 +1,11 @@
+{
+  "macos": "„%@” próbuje %@.",
+  "search": "zezwolić agentowi %[1]s na przeszukiwanie tytułów i adresów URL wpisów w KeePassXC przez %[2]s",
+  "read": "zezwolić agentowi %[1]s na odczyt tych pól KeePassXC przez %[2]s:",
+  "field": "%[1]s jako %[2]s",
+  "totp": "Kody TOTP wygasają po około 30 sekundach",
+  "reason": "Powód podany przez agenta (niezweryfikowany): %[1]s",
+  "minute": "1 minutę",
+  "minutes": "%[1]d min",
+  "source": "c8c343857b00"
+}

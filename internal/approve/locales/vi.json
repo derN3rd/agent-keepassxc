@@ -1,0 +1,11 @@
+{
+  "macos": "%@ đang cố gắng %@.",
+  "search": "cho phép %[1]s tìm kiếm tiêu đề và URL của các mục KeePassXC trong %[2]s",
+  "read": "cho phép %[1]s đọc các trường KeePassXC sau trong %[2]s:",
+  "field": "%[1]s dưới tên %[2]s",
+  "totp": "Mã TOTP hết hạn sau khoảng 30 giây",
+  "reason": "Lý do tác nhân đưa ra (chưa xác minh): %[1]s",
+  "minute": "1 phút",
+  "minutes": "%[1]d phút",
+  "source": "c8c343857b00"
+}
