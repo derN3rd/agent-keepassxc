@@ -1,5 +1,7 @@
 # agent-keepassxc
 
+**English** · [简体中文](docs/i18n/README.zh-CN.md) · [Español](docs/i18n/README.es.md) · [Português (Brasil)](docs/i18n/README.pt-BR.md) · [हिन्दी](docs/i18n/README.hi.md) · [日本語](docs/i18n/README.ja.md) · [Deutsch](docs/i18n/README.de.md) · [Русский](docs/i18n/README.ru.md) · [Français](docs/i18n/README.fr.md) · [Bahasa Indonesia](docs/i18n/README.id.md) · [한국어](docs/i18n/README.ko.md) · [Türkçe](docs/i18n/README.tr.md) · [Tiếng Việt](docs/i18n/README.vi.md) · [Polski](docs/i18n/README.pl.md) · [Українська](docs/i18n/README.uk.md)
+
 Let AI agents use your KeePassXC secrets without ever seeing them.
 
 AI agents need API tokens and passwords. Pasted into the chat or a `.env` file, a secret ends up in the model's context, transcripts, and logs. `akpxc` hands it to the command instead, after you approve the request.
