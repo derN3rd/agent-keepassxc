@@ -2,28 +2,91 @@
 
 Let AI agents use your KeePassXC secrets without ever seeing them.
 
+AI agents need API tokens and passwords. Pasted into the chat or a `.env` file, a secret ends up in the model's context, transcripts, and logs. `akpxc` hands it to the command instead, after you approve the request.
+
 ```sh
 akpxc search github
-akpxc env GH_TOKEN=<uuid>:password --reason "call the GitHub API"   # you approve with Touch ID
+akpxc env GH_TOKEN=<uuid>:password --reason "call the GitHub API"   # you approve the request
 akpxc curl -H 'Authorization: Bearer {{GH_TOKEN}}' https://api.github.com/user   # output redacted
 akpxc unenv GH_TOKEN
 ```
 
-- Every request shows you which agent wants which fields of which entry, for how long, and why. You approve with Touch ID or your login password, which the agent cannot fake.
+- Every request shows which agent wants which fields of which entry, for how long, and why. You approve it in your operating system's own verification prompt, which the agent cannot click or fake.
 - Secrets live only in memory, expire after 5 minutes, and are redacted from command output.
-- Works with KeePassXC 2.8.0+ on macOS. Linux and Windows are planned.
+- Works with any agent that runs shell commands: Claude Code, Codex, Gemini CLI, opencode, Cursor Agent, Aider, Goose, Amp, …
 
-## Install (macOS)
+## Platforms
+
+| Platform | Status | Approval prompt |
+|---|---|---|
+| macOS 13+ | v0.1.0 | Touch ID, Apple Watch, or login password |
+| Linux | planned | polkit |
+| Windows | planned | Windows Hello |
+
+Requires KeePassXC 2.8.0 or later.
+
+## Install
+
+### 1. KeePassXC
+
+In KeePassXC → Settings → Browser Integration:
+
+- Turn on **Enable browser integration**.
+- Under Advanced, turn on **Allow limited access to all entries in connected databases** if agents should search for entries. Without it, you give the agent the entry path (`/Group/Title`).
+- Under Advanced, keep **Always allow access to entries** off.
+
+### 2. akpxc (macOS)
 
 ```sh
 brew tap derN3rd/akpxc https://github.com/derN3rd/agent-keepassxc
-brew install akpxc        # or: brew install --HEAD akpxc
+brew install akpxc
 akpxc setup
 ```
 
-From a local checkout, without GitHub: `scripts/brew-local.sh`.
+`akpxc setup` installs the background service, connects the database that is open in KeePassXC (KeePassXC asks you to name the connection), and checks your settings. To connect another database, open it in KeePassXC and run `akpxc setup` again. `akpxc setup check` diagnoses without changing anything.
 
-**Status:** macOS MVP (unreleased). See [docs/design.md](docs/design.md).
+From a local checkout: `scripts/brew-local.sh`.
 
-- Agents: [docs/agent-guide.md](docs/agent-guide.md) (also printed by `akpxc`)
+### 3. Your agent
+
+Add this to your agent's instructions (`CLAUDE.md`, `AGENTS.md`, …):
+
+```markdown
+Secrets (passwords, API tokens, TOTP codes): never ask me to paste them. Use `akpxc` (agent-keepassxc). Run `akpxc` without arguments once for the guide.
+```
+
+If your agent runs in a sandbox, allow the `akpxc` socket: `akpxc setup sandbox claude` prints the setting for Claude Code, `akpxc setup sandbox codex` the path to allow in Codex.
+
+## Approving requests
+
+![akpxc's approval prompt and KeePassXC's access dialog on macOS](docs/img/approval.png)
+
+Each secret request shows two prompts:
+
+1. **akpxc's prompt** from your operating system: the agent, the entry, every field, the variable names, the time limit, and the agent's reason.
+2. **KeePassXC's access dialog** for the entry. Do not tick **Remember** there.
+
+Why two: an agent could skip `akpxc` and talk to KeePassXC directly. Then only KeePassXC's dialog stops it. **Remember** and **Always allow access to entries** turn that dialog off.
+
+Search asks once per agent session and then works for 5 minutes. It shows entry titles and URL hosts, never secrets.
+
+## Limits
+
+`akpxc` keeps secrets out of the agent's context, transcripts, and logs in normal use. It cannot stop an agent that deliberately leaks a secret through a command you approved, for example by sending it to another server. Approve only what the task needs, and read the reason. Details: [threat model](docs/design.md#8-threat-model).
+
+## Uninstall
+
+```sh
+akpxc setup db remove <name>    # for each connection in `akpxc setup db list`
+akpxc setup service uninstall
+brew uninstall akpxc
+```
+
+Then remove the connection in KeePassXC: Database → Database Settings → Browser Integration.
+
+## More
+
+- Agents: [docs/agent-guide.md](docs/agent-guide.md), also printed by `akpxc`
+- Design and threat model: [docs/design.md](docs/design.md)
 - Contributors: [AGENTS.md](AGENTS.md)
+- Security reports: [SECURITY.md](SECURITY.md)
