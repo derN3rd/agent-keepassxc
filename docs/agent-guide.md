@@ -4,7 +4,7 @@
 
 ## Rules
 
-1. **Never try to see a secret value.** Do not echo, print, decode, transform, or send it anywhere the task does not require. Output is redacted, but trying to get around redaction breaks the user's trust and is a policy violation.
+1. **Never try to see a secret value.** Do not echo, print, decode, transform, or send it anywhere the task does not require. Do not write it to files (`.env`, config files): files are not redacted and outlive the expiry. Output is redacted, but trying to get around redaction breaks the user's trust and is a policy violation.
 2. **Request only the fields you need.** If you need to log in, ask for `username` and `password`, not the recovery code. The user sees exactly what you request and will deny excessive requests.
 3. **Always pass `--reason`** with one short sentence saying what you need the secret for.
 4. **Use secrets only through `akpxc <command>`**, and reference them as `{{NAME}}` inside **single quotes**.
@@ -34,6 +34,26 @@ akpxc unenv --all
 # removed GH_TOKEN
 ```
 
+## Recipes
+
+```sh
+# Tools that read credentials from the environment need no placeholder
+akpxc env GH_TOKEN=<uuid>:password --reason "create the v1.2.0 release"
+akpxc gh release create v1.2.0 --generate-notes
+
+akpxc env AWS_ACCESS_KEY_ID=<uuid>:username AWS_SECRET_ACCESS_KEY=<uuid>:password --reason "upload the build to S3"
+akpxc aws s3 cp dist/app.tar.gz s3://my-bucket/
+
+# Passwords on stdin: use a shell that akpxc starts
+akpxc env REG_USER=<uuid>:username REG_PASS=<uuid>:password --reason "push the image to the registry"
+akpxc sh -c 'printf %s "$REG_PASS" | docker login -u "$REG_USER" --password-stdin registry.example.com'
+
+# TOTP: request the code right before the command that needs it
+akpxc env API_USER=<uuid>:username API_PASS=<uuid>:password --reason "log in to the admin API"
+akpxc env OTP=<uuid>:totp --reason "log in to the admin API"
+akpxc curl -fsS -d '{"user":"{{API_USER}}","password":"{{API_PASS}}","otp":"{{OTP}}"}' https://admin.example.com/login
+```
+
 ## Commands
 
 | Command | What it does |
@@ -56,7 +76,7 @@ akpxc unenv --all
 - **Why `{{NAME}}` and not `$NAME`:** your shell expands `$NAME` before `akpxc` runs, and it is empty there. `$NAME` works only inside a shell that `akpxc` starts, like `akpxc sh -c '... $NAME ...'`.
 - **Redaction:** values (including base64, URL, JSON, hex forms, and `user:pass` base64) are replaced with `[REDACTED:NAME]` in stdout and stderr.
 - **Setup:** the user runs `akpxc setup` once (service, KeePassXC connection, sandbox hints). Never run it yourself. If `akpxc` cannot reach the daemon or KeePassXC, ask the user to run it.
-- **No TTY:** commands run under `akpxc` see pipes, not a terminal.
+- **No TTY:** commands run under `akpxc` see pipes, not a terminal, so interactive password prompts (`ssh`, `sudo`, `git`) cannot be answered. Use a token in an environment variable or a `--password-stdin` flag instead.
 - **Missing custom field:** custom fields must be named `KPH: <name>` in KeePassXC. If a field is missing, the error lists available field names. Ask the user to rename the field.
 
 ## Exit codes
