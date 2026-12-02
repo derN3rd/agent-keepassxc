@@ -88,6 +88,7 @@ type State struct {
 	now func() time.Time
 
 	warnings []string // admin config warnings, for status
+	lang     string   // prompt language (approve.UserLang); "" in tests means English
 
 	prompt chan struct{} // one OS prompt at a time, across sessions
 
@@ -137,7 +138,7 @@ func (st *State) Search(ctx context.Context, s session.Session, cwd, query strin
 		return nil, err
 	}
 	if !st.hasGrant(s) {
-		r := approve.Request{Kind: approve.KindSearch, Origin: s.Origin(cwd), TTL: st.cfg.SearchGrant}
+		r := approve.Request{Kind: approve.KindSearch, Origin: s.Origin(cwd), TTL: st.cfg.SearchGrant, Lang: st.lang}
 		covered, err := st.approve(ctx, r, func() bool { return st.hasGrant(s) })
 		if err != nil {
 			return nil, err
@@ -202,7 +203,7 @@ func (st *State) Env(ctx context.Context, s session.Session, req EnvRequest) ([]
 		totp = totp || b.Field == "totp"
 	}
 
-	r := approve.Request{Kind: approve.KindRead, Origin: s.Origin(req.Cwd), TTL: ttl, TOTP: totp, Reason: req.Reason}
+	r := approve.Request{Kind: approve.KindRead, Origin: s.Origin(req.Cwd), TTL: ttl, TOTP: totp, Reason: req.Reason, Lang: st.lang}
 	labels := st.labels(ctx, anyUUID)
 	for _, ref := range refs {
 		it := approve.Item{Label: ref}

@@ -302,7 +302,7 @@ The agent must not be able to approve its own request: not by clicking, typing, 
 | Linux | `pkcheck --allow-user-interaction` for action `io.github.agentkeepassxc.approve` (`auth_self`, never `auth_self_keep`); request details passed via `--detail` and shown in the message | The polkit agent asks for the user's password or fingerprint (PAM / fprintd) |
 | Windows | `UserConsentVerifier.RequestVerificationAsync(message)` (Windows Hello) | Needs PIN, face, or fingerprint |
 
-The request summary (agent, entries, fields, env names, TTL, reason) is the prompt's message text. On macOS the multi-line reason is shown wrapped, as "akpxc is trying to <reason>" followed by "Enter the password for the user "<full name>" to continue with akpxc." The copy is therefore written to read naturally after "akpxc is trying to " (D21). macOS truncates the prompt text after about 22 wrapped lines (~470 characters, measured on macOS 27.2), so akpxc rejects requests whose prompt text would exceed 400 characters or about 20 wrapped lines (estimated at 26 columns per line, including the "akpxc is trying to " prefix; every non-ASCII character counts as two columns, because CJK, fullwidth and emoji characters are about twice as wide) and asks the agent to split them (D22).
+The request summary (agent, entries, fields, env names, TTL, reason) is the prompt's message text. On macOS it is shown inside macOS's own sentence, in the user's macOS language: `APP_ASKING_AUTH` in coreautha's `UIAgent.loctable`, for example "%@ is trying to %@." in English or "„%@“ möchte %@." in German, with `akpxc` as the first `%@` and our text as the second. "Enter the password for the user "<full name>" to continue with akpxc." follows. Spikes on macOS 27.2 showed that this sentence follows the system language, not the calling process: neither `-AppleLanguages` nor an embedded Info.plist with other localizations changed it. The text is therefore written to continue that sentence (D21), in the same language: akpxc uses the user's first preferred language if `internal/approve/locales/` has it, else English (D33). macOS truncates the prompt text after about 22 wrapped lines (~470 characters, measured on macOS 27.2), so akpxc rejects requests whose prompt text would exceed 400 characters or about 20 wrapped lines and asks the agent to split them (D22). The line estimate uses 26 columns per line and includes macOS's sentence in the chosen language. Latin, Cyrillic, Greek, and Devanagari letters count as one column; everything else (CJK, Hangul, fullwidth forms, emoji, symbols) counts as two, because undercounting would let macOS cut the TTL and reason off.
 
 **Why not our own dialog window with a "do not capture" flag** (`NSWindow.sharingType = .none`, `SetWindowDisplayAffinity`)? Capture exclusion is not uniformly honoured by all capture APIs and offers no protection against clicking. A plain "Allow" button can be pressed by accessibility automation. OS user verification solves the actual problem, and since **prompts never contain secret values**, a screen recording of a prompt leaks nothing.
 
@@ -390,7 +390,7 @@ internal/daemon/      IPC server, session table, expiry, serialization
 internal/config/      admin config, association store
 internal/setup/       guided setup, service install
 internal/session/     peer credentials + process-tree walk (per OS)
-internal/approve/     approve_darwin.go (cgo, LocalAuthentication),
+internal/approve/     approve_darwin.go (cgo, LocalAuthentication), locales/ (prompt text per language),
                       approve_linux.go (pkcheck), approve_windows.go (WinRT)
 internal/redact/      streaming multi-pattern redactor
 internal/run/         child process: env, placeholders, pipes, signals
@@ -454,7 +454,7 @@ Homepage (planned): static site on GitHub Pages from `site/`, no framework. Page
 | D11 | Dangerous switch only in the admin-owned config | An env var would let the agent disable approvals itself (§7.3) |
 | D12 | Deny when no prompt can be shown | The terminal belongs to the agent (§7.2) |
 | D13 | Read-only | Smaller attack surface (§2) |
-| D14 | English everywhere | Open-source audience; one language for code, docs, and output |
+| D14 | English everywhere (except the approval prompt text, D33) | Open-source audience; one language for code, docs, and output |
 | D15 | TOTP values expire with the code, not the TTL | KeePassXC exposes only the current code; re-fetching would re-prompt and reload the whole entry (§6.3) |
 | D16 | No Windows release binaries before the Windows Hello prompt | Without a prompt every request is denied (§3) |
 | D17 | Prompt shows title and URL for UUID references, not the group | The group is only known after secrets are released (§6.3) |
@@ -470,9 +470,10 @@ Homepage (planned): static site on GitHub Pages from `site/`, no framework. Page
 | D27 | Search setting is optional; setup reports it as a warning, not a failure | It exposes entry metadata to any connected client; paths work without it (§6.2, §6.7) |
 | D28 | Path refs verified: refs with `keepassxc:`, `by-path/` or `by-uuid/` and paths over 60 characters are rejected; the entry KeePassXC returns must match the ref (UUID, or title and group name) | KeePassXC matches `by-path/` as a suffix, so a padded ref would fetch an entry other than the one the prompt names (§4.3, §6.3) |
 | D29 | KeePassXC readiness is checked before the approval prompt (`test-associate` for `env`, `get-database-entries` for `search`) | The user should not approve a request that then fails because KeePassXC is locked or searching is off (§6.2, §6.3) |
-| D30 | The daemon reads the caller's cwd itself; non-ASCII characters count as two columns in the line estimate | A cwd sent in the request is whatever the client writes, and wide characters wrapped to more lines than estimated, pushing the TTL and reason out of the prompt (§5.2, §7.2) |
+| D30 | The daemon reads the caller's cwd itself; non-ASCII characters count as two columns in the line estimate (narrowed by D33) | A cwd sent in the request is whatever the client writes, and wide characters wrapped to more lines than estimated, pushing the TTL and reason out of the prompt (§5.2, §7.2) |
 | D31 | No fallback daemon while the LaunchAgent is installed; setup stops a running fallback before loading the service | The first call after install raced launchd's daemon and started a fallback with a misleading warning (§5.1.1) |
 | D32 | Homebrew tap in this repository, prebuilt macOS binaries from GitHub Actions; LaunchAgent uses Homebrew's `opt` path | One repository to maintain; the `opt` path survives `brew upgrade` (§10.5) |
+| D33 | Approval prompt text in the user's first preferred macOS language (14 languages besides English, `internal/approve/locales/`), else English. Translations are generated by the `translate-prompts` skill, record the `en.json` they came from, and must keep every verb of `en.json`; a locale that does not is dropped at load. The daemon reads the language once at start; the request carries none. Only Latin, Cyrillic, Greek, and Devanagari count as one column | macOS writes its part of the prompt in the system language, so English text after a German "„akpxc“ möchte" was ungrammatical, and users approve best what they can read. The agent cannot pick the language: it is not part of the request. Changing the user's language preferences changes macOS's own text too, so it shows no less of the request. Counting every non-ASCII character as two columns made Cyrillic and Hindi prompts look twice as long as they are |
 
 ## 13. Open items and future work
 

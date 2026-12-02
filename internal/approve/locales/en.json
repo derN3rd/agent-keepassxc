@@ -1,0 +1,10 @@
+{
+  "macos": "%@ is trying to %@.",
+  "search": "allow %[1]s to search entry titles and URLs in KeePassXC for %[2]s",
+  "read": "allow %[1]s to read these KeePassXC fields for %[2]s:",
+  "field": "%[1]s as %[2]s",
+  "totp": "TOTP codes expire after about 30 seconds",
+  "reason": "Reason given by the agent (unverified): %[1]s",
+  "minute": "1 minute",
+  "minutes": "%[1]d minutes"
+}

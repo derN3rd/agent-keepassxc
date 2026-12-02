@@ -11,3 +11,7 @@ func System() Approver { return unavailable{} }
 type unavailable struct{}
 
 func (unavailable) Approve(context.Context, Request) error { return ErrUnavailable }
+
+// preferredLanguage is empty until the Linux and Windows approvers exist;
+// their prompts are English.
+func preferredLanguage() string { return "" }

@@ -1,0 +1,11 @@
+{
+  "macos": "%@ mencoba untuk %@.",
+  "search": "mengizinkan %[1]s mencari judul dan URL entri di KeePassXC selama %[2]s",
+  "read": "mengizinkan %[1]s membaca kolom KeePassXC berikut selama %[2]s:",
+  "field": "%[1]s sebagai %[2]s",
+  "totp": "Kode TOTP kedaluwarsa setelah sekitar 30 detik",
+  "reason": "Alasan agen (tidak diverifikasi): %[1]s",
+  "minute": "1 menit",
+  "minutes": "%[1]d menit",
+  "source": "c8c343857b00"
+}
