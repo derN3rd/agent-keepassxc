@@ -119,7 +119,8 @@ func Lang(tag string) string {
 // preferences, but then macOS's own text changes too).
 func UserLang() string { return Lang(preferredLanguage()) }
 
-// onMac returns text as macOS shows it, inside its localized sentence.
-func onMac(t texts, text string) string {
+// sentence returns text inside macOS's localized sentence ("akpxc is trying
+// to …."), as macOS shows it. The Linux prompt shows the same sentence.
+func sentence(t texts, text string) string {
 	return strings.Replace(strings.Replace(t.MacOS, "%@", "akpxc", 1), "%@", text, 1)
 }

@@ -32,6 +32,12 @@ func versionOK(v string) bool {
 	return true
 }
 
+// checkItem is one line of "akpxc setup check"; next is the fix if !ok.
+type checkItem struct {
+	ok        bool
+	msg, next string
+}
+
 // check prints one line per item and changes nothing.
 func check(stdout io.Writer, d Deps) int {
 	bad := 0
@@ -48,7 +54,7 @@ func check(stdout io.Writer, d Deps) int {
 	assocs, err := d.Store.Load()
 	loadErr := err
 	if err != nil {
-		line(false, "stored connections unreadable", "check that your keychain is unlocked: "+err.Error())
+		line(false, "stored connections unreadable", "check that your keychain or keyring is unlocked: "+err.Error())
 	} else {
 		line(len(assocs) > 0, fmt.Sprintf("%d stored connection(s)", len(assocs)), "run 'akpxc setup db add'")
 	}
@@ -83,6 +89,9 @@ func check(stdout io.Writer, d Deps) int {
 	}
 	if st, ok := serviceState(d); ok {
 		line(strings.HasPrefix(st, "installed"), "service: "+st, "run 'akpxc setup service install'")
+	}
+	for _, c := range osChecks(d) {
+		line(c.ok, c.msg, c.next)
 	}
 	_, warns := d.LoadAdmin()
 	for _, w := range warns {

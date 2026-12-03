@@ -23,7 +23,7 @@ const (
 	maxResponse  = 64 << 20 // bytes; a big database's search results fit
 	quickTimeout = 10 * time.Second
 	startWait    = 2 * time.Second
-	serviceWait  = 3 * time.Second // launchd may still be starting the daemon
+	serviceWait  = 3 * time.Second // launchd or systemd may still be starting the daemon
 )
 
 // Hooks for tests.
@@ -31,17 +31,22 @@ var (
 	expectedExe   string    // "" means this binary's own resolved path
 	stderr        io.Writer = os.Stderr
 	startFallback           = spawnFallback
-	// serviceInstalled reports whether the LaunchAgent plist exists: then
-	// launchd starts the daemon, and a fallback one would race it.
+	// serviceInstalled reports whether the LaunchAgent plist or systemd
+	// unit exists: then the service manager starts the daemon, and a
+	// fallback one would race it.
 	serviceInstalled = func() bool {
-		if runtime.GOOS != "darwin" {
-			return false
-		}
 		u, err := user.Current()
 		if err != nil || !filepath.IsAbs(u.HomeDir) {
 			return false
 		}
-		_, err = os.Stat(PlistPath(u.HomeDir))
+		switch runtime.GOOS {
+		case "darwin":
+			_, err = os.Stat(PlistPath(u.HomeDir))
+		case "linux":
+			_, err = os.Stat(UnitPath(u.HomeDir))
+		default:
+			return false
+		}
 		return err == nil
 	}
 )
@@ -116,7 +121,7 @@ func callErr(ctx context.Context, err error) error {
 }
 
 // dialDaemon connects to path. If nothing listens there and the service is
-// installed, it waits up to 3 seconds for launchd's daemon; otherwise it
+// installed, it waits up to 3 seconds for the service's daemon; otherwise it
 // starts the fallback daemon and retries for up to 2 seconds.
 func dialDaemon(ctx context.Context, path string) (*net.UnixConn, error) {
 	c, err := dialUnix(ctx, path)
@@ -127,7 +132,7 @@ func dialDaemon(ctx context.Context, path string) (*net.UnixConn, error) {
 		return nil, fmt.Errorf("cannot reach the akpxc daemon at %s: %w; allow this socket in the agent's sandbox, or run 'akpxc setup'", path, err)
 	}
 	if serviceInstalled() {
-		// A fallback daemon would race launchd's for the lock.
+		// A fallback daemon would race the service's for the lock.
 		if c, err = redial(ctx, path, serviceWait); err != nil && ctx.Err() == nil {
 			err = errors.New("the akpxc service is installed but not answering; ask the user to run 'akpxc setup'")
 		}

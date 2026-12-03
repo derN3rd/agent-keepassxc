@@ -1,5 +1,5 @@
 name: release
-# Push a tag like v0.1.0: builds the macOS binaries, publishes a GitHub
+# Push a tag like v0.1.0: builds the macOS and Linux binaries, publishes a GitHub
 # release, and updates Formula/akpxc.rb on master so `brew upgrade` sees it.
 on:
   push:

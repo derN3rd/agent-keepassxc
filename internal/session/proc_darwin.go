@@ -107,3 +107,6 @@ func PeerUID(c *net.UnixConn) (uid int, err error) {
 	})
 	return uid, err
 }
+
+// Now returns the current time; macOS start times have microsecond precision.
+func Now() time.Time { return time.Now() }

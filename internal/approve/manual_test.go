@@ -8,12 +8,16 @@ import (
 	"time"
 )
 
-// TestManualTouchID shows one real prompt. Run on a Mac:
+// TestManualPrompt shows one real prompt. Run on a Mac:
 //
-//	go test -tags manual -run TestManualTouchID -v ./internal/approve/
+//	go test -tags manual -run TestManualPrompt -v ./internal/approve/
+//
+// On Linux, install the polkit policy first and run it from the graphical
+// session, e.g. as "systemd-run --user --pipe --wait <test binary> -test.run
+// TestManualPrompt -test.v" (an SSH session gets no prompt).
 //
 // Approve once (PASS, result nil), then run again and cancel (result ErrDenied).
-func TestManualTouchID(t *testing.T) {
+func TestManualPrompt(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	r := Request{

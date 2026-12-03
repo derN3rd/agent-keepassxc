@@ -24,14 +24,15 @@ import (
 
 const (
 	label     = daemon.ServiceLabel
-	usageText = "usage: akpxc setup [check | service install|uninstall|status | db add|list|remove <name> | sandbox [claude|codex]]"
+	usageText = "usage: akpxc setup [check | service install|uninstall|status | db add|list|remove <name> | sandbox [claude|codex] | polkit]"
 )
 
 // Deps are the outside world; tests replace them.
 type Deps struct {
 	Dial       func(ctx context.Context) (net.Conn, error)
 	Store      config.AssocStore
-	Launchctl  func(args ...string) ([]byte, error)
+	Launchctl  func(args ...string) ([]byte, error) // macOS
+	Systemctl  func(args ...string) ([]byte, error) // Linux, runs "systemctl --user"
 	Exe        func() (string, error)
 	Home       string
 	SocketPath func() (string, error)
@@ -47,6 +48,9 @@ func DefaultDeps() Deps {
 		Store: config.KeyringStore(),
 		Launchctl: func(args ...string) ([]byte, error) {
 			return exec(append([]string{"/bin/launchctl"}, args...))
+		},
+		Systemctl: func(args ...string) ([]byte, error) {
+			return exec(append([]string{"/usr/bin/systemctl", "--user"}, args...))
 		},
 		Exe: func() (string, error) {
 			p, err := os.Executable()
@@ -97,6 +101,10 @@ func Run(args []string, stdout, stderr io.Writer, d Deps) int {
 	case "sandbox":
 		if len(rest) <= 1 {
 			return sandbox(rest, stdout, stderr, d)
+		}
+	case "polkit":
+		if len(rest) == 0 {
+			return polkitCmd(stdout, stderr)
 		}
 	}
 	return fail(stderr, 2, "%s", usageText)
@@ -172,7 +180,7 @@ func dbAdd(stdout, stderr io.Writer, d Deps) int {
 	defer cancel()
 	assocs, err := d.Store.Load()
 	if err != nil {
-		return fail(stderr, 1, "read stored connections: %v; check that your keychain is unlocked, then run this again", err)
+		return fail(stderr, 1, "read stored connections: %v; check that your keychain or keyring is unlocked, then run this again", err)
 	}
 	c, err := connect(ctx, d)
 	if err != nil {
@@ -195,9 +203,9 @@ func dbAdd(stdout, stderr io.Writer, d Deps) int {
 	}
 	if err := d.Store.Save(append(assocs, na)); err != nil {
 		if errors.Is(err, keyring.ErrSetDataTooBig) {
-			return fail(stderr, 1, "too many connections for the keychain; remove one with 'akpxc setup db remove <name>' and run 'akpxc setup db add' again")
+			return fail(stderr, 1, "too many connections for the keychain or keyring; remove one with 'akpxc setup db remove <name>' and run 'akpxc setup db add' again")
 		}
-		return fail(stderr, 1, "could not store the connection: %v; check that your keychain is unlocked, then run 'akpxc setup db add' again", err)
+		return fail(stderr, 1, "could not store the connection: %v; check that your keychain or keyring is unlocked, then run 'akpxc setup db add' again", err)
 	}
 	fmt.Fprintf(stdout, "✓ connected %q (database %s)\n", na.Name, short(na.DBHash))
 	return 0
@@ -206,7 +214,7 @@ func dbAdd(stdout, stderr io.Writer, d Deps) int {
 func dbList(stdout, stderr io.Writer, d Deps) int {
 	assocs, err := d.Store.Load()
 	if err != nil {
-		return fail(stderr, 1, "read stored connections: %v; check that your keychain is unlocked, then run this again", err)
+		return fail(stderr, 1, "read stored connections: %v; check that your keychain or keyring is unlocked, then run this again", err)
 	}
 	if len(assocs) == 0 {
 		fmt.Fprintln(stdout, "no connections; run 'akpxc setup db add'")
@@ -228,7 +236,7 @@ func dbRemove(args []string, stdout, stderr io.Writer, d Deps) int {
 	}
 	assocs, err := d.Store.Load()
 	if err != nil {
-		return fail(stderr, 1, "read stored connections: %v; check that your keychain is unlocked, then run this again", err)
+		return fail(stderr, 1, "read stored connections: %v; check that your keychain or keyring is unlocked, then run this again", err)
 	}
 	var keep, match []kpxc.Association
 	for _, a := range assocs {
@@ -248,7 +256,7 @@ func dbRemove(args []string, stdout, stderr io.Writer, d Deps) int {
 		return fail(stderr, 2, "%d connections are named %q; run 'akpxc setup db remove %s <hash-prefix>' with one of the hashes above", len(match), name, name)
 	}
 	if err := d.Store.Save(keep); err != nil {
-		return fail(stderr, 1, "store connections: %v; check that your keychain is unlocked, then run this again", err)
+		return fail(stderr, 1, "store connections: %v; check that your keychain or keyring is unlocked, then run this again", err)
 	}
 	fmt.Fprintf(stdout, "removed %q. Also remove it in KeePassXC: Database → Database Settings → Browser Integration → select %q → Remove.\n", name, name)
 	return 0

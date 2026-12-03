@@ -9,18 +9,25 @@ stable=""
 if [ "$version" != head ]; then
 	base=${2:?usage: formula.sh VERSION BASE_URL DIST_DIR}
 	dist=${3:?usage: formula.sh VERSION BASE_URL DIST_DIR}
-	sha() { shasum -a 256 "$dist/akpxc-$version-darwin-$1.tar.gz" | cut -d' ' -f1; }
+	sha() { shasum -a 256 "$dist/akpxc-$version-$1.tar.gz" | cut -d' ' -f1; }
 	stable="  version \"$version\"
   license \"MIT\"
-
-  if Hardware::CPU.arm?
-    url \"$base/akpxc-$version-darwin-arm64.tar.gz\"
-    sha256 \"$(sha arm64)\"
-  else
-    url \"$base/akpxc-$version-darwin-amd64.tar.gz\"
-    sha256 \"$(sha amd64)\"
+"
+	for os in macos linux; do
+		goos=$os
+		[ $os = macos ] && goos=darwin
+		stable="$stable
+  on_$os do
+    if Hardware::CPU.arm?
+      url \"$base/akpxc-$version-$goos-arm64.tar.gz\"
+      sha256 \"$(sha $goos-arm64)\"
+    else
+      url \"$base/akpxc-$version-$goos-amd64.tar.gz\"
+      sha256 \"$(sha $goos-amd64)\"
+    end
   end
 "
+	done
 else
 	stable="  license \"MIT\"
 "
@@ -35,8 +42,6 @@ $stable
     depends_on "go" => :build
   end
 
-  depends_on :macos
-
   def install
     if build.head?
       system "go", "build", *std_go_args(ldflags: "-s -w -X main.version=HEAD"), "./cmd/akpxc"
@@ -49,6 +54,8 @@ $stable
     <<~EOS
       Finish setup (KeePassXC 2.8+ running, browser integration on):
         akpxc setup
+      On Linux, setup also prints the sudo command that installs the
+      polkit policy for the approval prompt.
       After \`brew upgrade akpxc\`, restart the daemon:
         akpxc setup service install
       Before \`brew uninstall akpxc\`:

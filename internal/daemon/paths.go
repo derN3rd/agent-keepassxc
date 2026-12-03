@@ -17,6 +17,14 @@ func PlistPath(home string) string {
 	return filepath.Join(home, "Library", "LaunchAgents", ServiceLabel+".plist")
 }
 
+// UnitName is the systemd user unit of the daemon service (Linux).
+const UnitName = "agent-keepassxc.service"
+
+// UnitPath returns the systemd user unit path below home (Linux).
+func UnitPath(home string) string {
+	return filepath.Join(home, ".config", "systemd", "user", UnitName)
+}
+
 // socketPathOverride is set by tests only. Never from env or flags (AGENTS.md
 // invariant 4).
 var socketPathOverride string

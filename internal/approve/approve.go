@@ -55,4 +55,16 @@ var (
 	ErrDenied      = errors.New("approve: request denied")
 	ErrTimeout     = errors.New("approve: approval timed out")
 	ErrUnavailable = errors.New("approve: no OS approval prompt available")
+	ErrSetup       = errors.New("approve: the OS approval prompt is not set up") // e.g. polkit policy missing
 )
+
+func ctxErr(ctx context.Context) error {
+	switch err := ctx.Err(); {
+	case err == nil:
+		return nil
+	case errors.Is(err, context.DeadlineExceeded):
+		return ErrTimeout
+	default:
+		return ErrDenied
+	}
+}
