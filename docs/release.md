@@ -42,6 +42,8 @@ Run this by hand before every release.
     Expect: `RunAtLoad` is `true` and `ProcessType` is `Interactive`. Without `RunAtLoad` the job never starts.
 14. **Prompt language.** In System Settings → General → Language & Region, move Deutsch to the top of Preferred Languages, log out and in, and run `akpxc search A`.
     Expect: the whole prompt is German and reads as one sentence: „akpxc“ möchte … erlauben, 5 Minuten lang Titel und URLs von Einträgen in KeePassXC zu durchsuchen. Move your language back afterwards.
+15. **Upgrade.** With the service running, run `brew reinstall akpxc` (Linux package: `sudo apt install --reinstall ./akpxc_<version>_<arch>.deb`), then at once `akpxc status`.
+    Expect: `akpxc status` answers without exit 4, and `akpxc setup service status` shows a new pid.
 
 ## Linux
 
@@ -61,11 +63,11 @@ Run in a GNOME or KDE session on a throwaway user or VM, with the same database 
    Expect: `installed, running (pid N)`; `ExecStart=/usr/bin/env -i "HOME=…" "PATH=…" … daemon`.
 7. **Prompt language.** Run `LANG=de_DE.UTF-8 akpxc setup service install`, then `akpxc search A` from a new session.
    Expect: „akpxc“ möchte … erlauben, 5 Minuten lang Titel und URLs von Einträgen in KeePassXC zu durchsuchen. Run `akpxc setup service install` again afterwards.
-8. Items 4–11 of the macOS list.
+8. Items 4–11 and 15 of the macOS list.
 
 Record the result (date, OS and version, desktop, polkit and KeePassXC versions, pass/fail per item) in the PR description.
 
 ## Publishing
 
 1. Tag and push: `git tag v0.1.0 && git push origin v0.1.0`. The `release` workflow builds the macOS and Linux binaries and the Linux packages, attests them, creates the GitHub release, and commits the updated `Formula/akpxc.rb` to `master`.
-2. Check: `brew update && brew upgrade akpxc` (or `brew install akpxc` after `brew tap derN3rd/akpxc https://github.com/derN3rd/agent-keepassxc`), then `akpxc version` and `akpxc setup service install`. Download one file from the release and run `gh attestation verify <file> --repo derN3rd/agent-keepassxc`; it must pass.
+2. Check: `brew update && brew upgrade akpxc` (or `brew install akpxc` after `brew tap derN3rd/akpxc https://github.com/derN3rd/agent-keepassxc`), then `akpxc version` and `akpxc status`. The daemon must restart on the new binary by itself; when upgrading from 0.2.0 or older, run `akpxc setup service install` first. Download one file from the release and run `gh attestation verify <file> --repo derN3rd/agent-keepassxc`; it must pass.

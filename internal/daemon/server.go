@@ -32,6 +32,7 @@ const (
 	tick         = 15 * time.Second // session liveness and expiry
 	shutdownWait = 5 * time.Second
 	fallbackIdle = 10 * time.Minute
+	binaryCheck  = time.Second // how often the daemon looks for an upgraded binary
 )
 
 // Hooks for tests.
@@ -354,11 +355,57 @@ func RunDaemon(fallback bool) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	ctx, upgraded := context.WithCancelCause(ctx)
+	defer upgraded(nil)
+	// The service starts the daemon by its stable path (Homebrew's opt link,
+	// /usr/bin/akpxc); an upgrade puts a new file there.
+	start := os.Args[0]
+	if !filepath.IsAbs(start) {
+		start = selfExe
+	}
+	watchBinary(ctx, upgraded, start, binaryCheck)
 	idle := time.Duration(0)
 	if fallback {
 		idle = fallbackIdle
 	}
-	return serve(ctx, ln.UnixListener, st, selfExe, idle)
+	if err := serve(ctx, ln.UnixListener, st, selfExe, idle); err != nil {
+		return err
+	}
+	if errors.Is(context.Cause(ctx), errUpgraded) {
+		return errUpgraded
+	}
+	return nil
+}
+
+// errUpgraded ends the daemon after an upgrade with exit code 1: launchd
+// (KeepAlive) and systemd (Restart=on-failure) then start the new binary,
+// and the next client starts a new fallback daemon.
+var errUpgraded = errors.New("the akpxc binary was replaced; exiting so that the new version starts")
+
+// watchBinary calls done(errUpgraded) once the file at path is no longer the
+// one that was there when watchBinary was called (design §5.1.1). A missing
+// file may be mid-upgrade: it looks again next time.
+func watchBinary(ctx context.Context, done context.CancelCauseFunc, path string, every time.Duration) {
+	start, err := os.Stat(path)
+	if err != nil {
+		return
+	}
+	go func() {
+		t := time.NewTicker(every)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				fi, err := os.Stat(path)
+				if err == nil && !(os.SameFile(fi, start) && fi.Size() == start.Size() && fi.ModTime().Equal(start.ModTime())) {
+					done(errUpgraded)
+					return
+				}
+			}
+		}
+	}()
 }
 
 // errDaemonRunning means another daemon holds the lock: this one must exit.
