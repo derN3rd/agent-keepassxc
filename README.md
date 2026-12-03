@@ -20,7 +20,7 @@ akpxc unenv GH_TOKEN
 | Platform | Status | Approval prompt |
 |---|---|---|
 | macOS 13+ | v0.1.0 | Touch ID, Apple Watch, or login password |
-| Linux | next release | polkit: your login password or fingerprint |
+| Linux | v0.2.0 | polkit: your login password or fingerprint |
 | Windows | planned | Windows Hello |
 
 Requires KeePassXC 2.8.0 or later.
