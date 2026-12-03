@@ -45,7 +45,7 @@ Run this by hand before every release.
 
 ## Linux
 
-Run in a GNOME or KDE session on a throwaway user or VM, with the same database and KeePassXC settings as above.
+Run in a GNOME or KDE session on a throwaway user or VM, with the same database and KeePassXC settings as above. Install from the package that `scripts/build-release.sh <version> dist` builds: `sudo apt install ./dist/akpxc_<version>_<arch>.deb` or `sudo dnf install ./dist/akpxc-<version>-1.<arch>.rpm`.
 
 1. **Fresh setup.** Run `akpxc setup service uninstall`, `akpxc setup db remove <name>` for each connection, `sudo rm /usr/share/polkit-1/actions/io.github.agentkeepassxc.approve.u$(id -u).policy`, then `akpxc setup`.
    Expect: service installed, `✓ connected`, and `✗ polkit policy not installed — run: akpxc setup polkit | sudo tee …`. Run that command, then `akpxc setup check`: every line `✓`.
@@ -67,5 +67,5 @@ Record the result (date, OS and version, desktop, polkit and KeePassXC versions,
 
 ## Publishing
 
-1. Tag and push: `git tag v0.1.0 && git push origin v0.1.0`. The `release` workflow builds the macOS and Linux binaries, creates the GitHub release, and commits the updated `Formula/akpxc.rb` to `master`.
-2. Check: `brew update && brew upgrade akpxc` (or `brew install akpxc` after `brew tap derN3rd/akpxc https://github.com/derN3rd/agent-keepassxc`), then `akpxc version` and `akpxc setup service install`.
+1. Tag and push: `git tag v0.1.0 && git push origin v0.1.0`. The `release` workflow builds the macOS and Linux binaries and the Linux packages, attests them, creates the GitHub release, and commits the updated `Formula/akpxc.rb` to `master`.
+2. Check: `brew update && brew upgrade akpxc` (or `brew install akpxc` after `brew tap derN3rd/akpxc https://github.com/derN3rd/agent-keepassxc`), then `akpxc version` and `akpxc setup service install`. Download one file from the release and run `gh attestation verify <file> --repo derN3rd/agent-keepassxc`; it must pass.
