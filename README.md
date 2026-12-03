@@ -45,7 +45,17 @@ brew install akpxc
 akpxc setup
 ```
 
-On Linux without Homebrew, unpack `akpxc-<version>-linux-<arch>.tar.gz` from the [releases](https://github.com/derN3rd/agent-keepassxc/releases), put `akpxc` on your `PATH`, and run `akpxc setup`.
+On Linux without Homebrew, install the package from the [releases](https://github.com/derN3rd/agent-keepassxc/releases):
+
+```sh
+sudo apt install ./akpxc_<version>_amd64.deb      # Debian, Ubuntu
+sudo dnf install ./akpxc-<version>-1.x86_64.rpm   # Fedora, RHEL
+akpxc setup
+```
+
+On other distributions, unpack `akpxc-<version>-linux-<arch>.tar.gz`, put `akpxc` on your `PATH`, and run `akpxc setup`.
+
+To check that a download was built by this repository's release workflow: `gh attestation verify <file> --repo derN3rd/agent-keepassxc`. Each release also lists SHA-256 sums in `checksums.txt`.
 
 On Linux, the approval prompt needs a polkit policy that only root can install. `akpxc setup` prints the command; run it once:
 
@@ -56,6 +66,8 @@ akpxc setup polkit | sudo tee /usr/share/polkit-1/actions/io.github.agentkeepass
 Linux also needs a desktop session with a polkit agent (GNOME, KDE, …) and a keyring with the Secret Service API (GNOME Keyring, KWallet).
 
 `akpxc setup` installs the background service, connects the database that is open in KeePassXC (KeePassXC asks you to name the connection), and checks your settings. To connect another database, open it in KeePassXC and run `akpxc setup` again. `akpxc setup check` diagnoses without changing anything.
+
+After an upgrade, run `akpxc setup service install` to restart the daemon on the new version.
 
 From a local checkout: `scripts/brew-local.sh`.
 
@@ -91,7 +103,7 @@ Search asks once per agent session and then works for 5 minutes. It shows entry 
 ```sh
 akpxc setup db remove <name>    # for each connection in `akpxc setup db list`
 akpxc setup service uninstall
-brew uninstall akpxc
+brew uninstall akpxc    # or: sudo apt remove akpxc, sudo dnf remove akpxc
 sudo rm /usr/share/polkit-1/actions/io.github.agentkeepassxc.approve.u$(id -u).policy   # Linux
 ```
 
