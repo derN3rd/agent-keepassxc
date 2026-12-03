@@ -291,11 +291,73 @@ func TestClientRejectsForeignDaemon(t *testing.T) {
 	old := expectedExe
 	expectedExe = "/nonexistent"
 	defer func() { expectedExe = old }()
+	t0 := time.Now()
 	resp := call(t, Req{Op: "secrets"})
 	want := "the process behind " + socketPathOverride + " is not akpxc; stop it and run 'akpxc setup'"
 	if resp.Exit != 4 || resp.Error != want || len(resp.Secrets) != 0 {
 		t.Fatalf("Call = exit %d %q, %d secrets", resp.Exit, resp.Error, len(resp.Secrets))
 	}
+	if d := time.Since(t0); d < restartWait || d > restartWait+2*time.Second {
+		t.Fatalf("gave up after %v, want about %v", d, restartWait)
+	}
+}
+
+// Right after an upgrade the old daemon still answers: the client waits for
+// the new one instead of failing.
+func TestClientWaitsForUpgradedDaemon(t *testing.T) {
+	st, _ := newTestState(t)
+	startServer(t, st, selfExe(t))
+	t0 := time.Now()
+	setHook(t, &peerIsAkpxc, func(*net.UnixConn) bool { return time.Since(t0) > 500*time.Millisecond })
+	resp := call(t, Req{Op: "list"})
+	if resp.Exit != 0 || names(resp.Active) != "GH_PASS,GH_USER" {
+		t.Fatalf("list = exit %d %q", resp.Exit, resp.Error)
+	}
+	if d := time.Since(t0); d < 500*time.Millisecond || d > 2*time.Second {
+		t.Fatalf("answered after %v, want about 500ms", d)
+	}
+}
+
+func TestWatchBinary(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "akpxc")
+	install := func(content string) { // like brew, dpkg, or rpm: a new file
+		os.WriteFile(p+".new", []byte(content), 0o755)
+		os.Rename(p+".new", p)
+	}
+	watch := func() context.Context {
+		ctx, done := context.WithCancelCause(context.Background())
+		t.Cleanup(func() { done(nil) })
+		watchBinary(ctx, done, p, 10*time.Millisecond)
+		return ctx
+	}
+	exited := func(ctx context.Context, want bool) {
+		t.Helper()
+		select {
+		case <-ctx.Done():
+			if !want || !errors.Is(context.Cause(ctx), errUpgraded) {
+				t.Fatalf("exited: %v", context.Cause(ctx))
+			}
+		case <-time.After(300 * time.Millisecond):
+			if want {
+				t.Fatal("still running after the binary was replaced")
+			}
+		}
+	}
+
+	install("v1")
+	ctx := watch()
+	exited(ctx, false)
+	os.Remove(p) // mid-upgrade
+	exited(ctx, false)
+	install("v2")
+	exited(ctx, true)
+
+	ctx = watch()
+	os.WriteFile(p, []byte("v3, written in place"), 0o755)
+	exited(ctx, true)
+
+	os.Remove(p)
+	exited(watch(), false) // no binary at start: nothing to watch
 }
 
 func TestPeerStartedAfterAccept(t *testing.T) {

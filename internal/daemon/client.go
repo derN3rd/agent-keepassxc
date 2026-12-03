@@ -24,6 +24,7 @@ const (
 	quickTimeout = 10 * time.Second
 	startWait    = 2 * time.Second
 	serviceWait  = 3 * time.Second // launchd or systemd may still be starting the daemon
+	restartWait  = 3 * time.Second // an upgraded daemon may still be replacing itself
 )
 
 // Hooks for tests.
@@ -31,6 +32,7 @@ var (
 	expectedExe   string    // "" means this binary's own resolved path
 	stderr        io.Writer = os.Stderr
 	startFallback           = spawnFallback
+	peerIsAkpxc             = isAkpxc
 	// serviceInstalled reports whether the LaunchAgent plist or systemd
 	// unit exists: then the service manager starts the daemon, and a
 	// fallback one would race it.
@@ -77,12 +79,12 @@ func Call(ctx context.Context, r Req) (Resp, error) {
 		defer cancel()
 	} // search and env may wait for the user; only ctx limits them
 
-	c, err := dialDaemon(ctx, path)
+	c, ok, err := dialAkpxc(ctx, path)
 	if err != nil {
 		return Resp{}, err
 	}
 	defer c.Close()
-	if !isAkpxc(c) {
+	if !ok {
 		return Resp{Exit: 4, Error: fmt.Sprintf("the process behind %s is not akpxc; stop it and run 'akpxc setup'", path)}, nil
 	}
 	stop := context.AfterFunc(ctx, func() { c.SetDeadline(time.Unix(1, 0)) })
@@ -146,6 +148,31 @@ func dialDaemon(ctx context.Context, path string) (*net.UnixConn, error) {
 		err = fmt.Errorf("the akpxc daemon did not start at %s: %w; run 'akpxc setup'", path, err)
 	}
 	return c, err
+}
+
+// dialAkpxc is dialDaemon, but while another binary answers it retries for
+// up to restartWait, and ok reports whether the peer is this akpxc. Right
+// after an upgrade the old daemon still answers until it notices
+// (watchBinary) and exits, and its service starts the new binary.
+func dialAkpxc(ctx context.Context, path string) (c *net.UnixConn, ok bool, err error) {
+	deadline := time.Now().Add(restartWait)
+	for {
+		if c, err = dialDaemon(ctx, path); err != nil {
+			return nil, false, err
+		}
+		if peerIsAkpxc(c) {
+			return c, true, nil
+		}
+		if time.Now().After(deadline) {
+			return c, false, nil
+		}
+		c.Close()
+		select {
+		case <-ctx.Done():
+			return nil, false, ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
 }
 
 // redial dials path every 50 ms until it answers or wait has passed.

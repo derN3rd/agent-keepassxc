@@ -67,7 +67,7 @@ Linux also needs a desktop session with a polkit agent (GNOME, KDE, …) and a k
 
 `akpxc setup` installs the background service, connects the database that is open in KeePassXC (KeePassXC asks you to name the connection), and checks your settings. To connect another database, open it in KeePassXC and run `akpxc setup` again. `akpxc setup check` diagnoses without changing anything.
 
-After an upgrade, run `akpxc setup service install` to restart the daemon on the new version.
+After upgrading from 0.2.0 or older, run `akpxc setup service install` once. Later versions restart the daemon by themselves.
 
 From a local checkout: `scripts/brew-local.sh`.
 

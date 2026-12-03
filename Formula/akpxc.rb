@@ -43,7 +43,7 @@ class Akpxc < Formula
         akpxc setup
       On Linux, setup also prints the sudo command that installs the
       polkit policy for the approval prompt.
-      After `brew upgrade akpxc`, restart the daemon:
+      After upgrading from 0.2.0 or older, restart the daemon once:
         akpxc setup service install
       Before `brew uninstall akpxc`:
         akpxc setup service uninstall
