@@ -72,9 +72,9 @@ func serve(ctx context.Context, ln *net.UnixListener, st *State, selfExe string,
 				acceptErr <- err
 				return
 			}
-			accepted := time.Now()
+			accepted := session.Now() // on the clock procStart uses
 			sv.inflight.Add(1)
-			sv.last.Store(accepted.UnixNano())
+			sv.last.Store(time.Now().UnixNano())
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
@@ -272,6 +272,8 @@ func errResp(err error) Resp {
 		return Resp{Exit: 4, Error: "akpxc is not connected to this KeePassXC database; ask the user to run 'akpxc setup'"}
 	case errors.Is(err, kpxc.ErrEntriesDisabled):
 		return Resp{Exit: 4, Error: `searching is disabled in KeePassXC; ask the user to enable "Allow limited access to all entries in connected databases" in KeePassXC → Settings → Browser Integration → Advanced, or use an entry path`}
+	case errors.Is(err, approve.ErrSetup):
+		return Resp{Exit: 4, Error: "the approval prompt is not set up on this computer, so the request was denied; ask the user to run 'akpxc setup'"}
 	case errors.Is(err, approve.ErrUnavailable): // a denial (D12)
 		return Resp{Exit: 3, Error: "no approval prompt can be shown here, so the request was denied; ask the user to run akpxc from their logged-in desktop session"}
 	case errors.As(err, &mf):

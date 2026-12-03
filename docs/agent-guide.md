@@ -75,7 +75,7 @@ akpxc curl -fsS -d '{"user":"{{API_USER}}","password":"{{API_PASS}}","otp":"{{OT
 - **Session:** secrets belong to your agent session only. They are gone when you exit.
 - **Why `{{NAME}}` and not `$NAME`:** your shell expands `$NAME` before `akpxc` runs, and it is empty there. `$NAME` works only inside a shell that `akpxc` starts, like `akpxc sh -c '... $NAME ...'`.
 - **Redaction:** values (including base64, URL, JSON, hex forms, and `user:pass` base64) are replaced with `[REDACTED:NAME]` in stdout and stderr.
-- **Setup:** the user runs `akpxc setup` once (service, KeePassXC connection, sandbox hints). Never run it yourself. If `akpxc` cannot reach the daemon or KeePassXC, ask the user to run it.
+- **Setup:** the user runs `akpxc setup` once (service, KeePassXC connection, sandbox hints, and on Linux the polkit policy). Never run it yourself. If `akpxc` cannot reach the daemon or KeePassXC, ask the user to run it.
 - **No TTY:** commands run under `akpxc` see pipes, not a terminal, so interactive password prompts (`ssh`, `sudo`, `git`) cannot be answered. Use a token in an environment variable or a `--password-stdin` flag instead.
 - **Missing custom field:** custom fields must be named `KPH: <name>` in KeePassXC. If a field is missing, the error lists available field names. Ask the user to rename the field.
 

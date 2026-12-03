@@ -59,7 +59,7 @@ func Validate(r Request) error {
 	if n := utf8.RuneCountInString(text); n > MaxMessageRunes {
 		return fmt.Errorf("%w: %d characters, limit %d", ErrTooLong, n, MaxMessageRunes)
 	}
-	if n := wrappedLines(onMac(textsFor(r.Lang), text)); n > MaxPromptLines {
+	if n := wrappedLines(sentence(textsFor(r.Lang), text)); n > MaxPromptLines {
 		return fmt.Errorf("%w: about %d lines, limit %d", ErrTooLong, n, MaxPromptLines)
 	}
 	return nil

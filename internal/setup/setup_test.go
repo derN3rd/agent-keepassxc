@@ -28,6 +28,7 @@ func testDeps(t *testing.T, srv *kpxctest.Server, store config.AssocStore) Deps 
 		},
 		Store:      store,
 		Launchctl:  func(args ...string) ([]byte, error) { return nil, os.ErrNotExist },
+		Systemctl:  func(args ...string) ([]byte, error) { return nil, os.ErrNotExist },
 		Exe:        func() (string, error) { return "/opt/akpxc", nil },
 		Home:       t.TempDir(),
 		SocketPath: func() (string, error) { return sock, nil },
@@ -107,6 +108,9 @@ func TestCheckEntriesDisabledHint(t *testing.T) {
 		t.Fatalf("out %q", out)
 	}
 	d.Launchctl = func(args ...string) ([]byte, error) { return []byte("state = running\n\tpid = 7\n"), nil }
+	d.Systemctl = func(args ...string) ([]byte, error) {
+		return []byte("LoadState=loaded\nActiveState=active\nMainPID=7\n"), nil
+	}
 	if code, _, _ := run(d, "check"); code != 0 {
 		t.Fatalf("search off must not fail check: code %d", code)
 	}
@@ -198,8 +202,8 @@ func TestSetupAllHappyPath(t *testing.T) {
 	store := config.MemStore()
 	d := testDeps(t, kpxctest.New(t, nil), store)
 	run(d, "db", "add")
-	if runtime.GOOS != "darwin" {
-		t.Skip("service step is darwin-only")
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("no service on " + runtime.GOOS)
 	}
 	fakeService(t, &d, os.Getpid())
 	code, out, e := run(d)
@@ -209,8 +213,8 @@ func TestSetupAllHappyPath(t *testing.T) {
 }
 
 // fakeService points d at a fresh daemon socket that answers from this
-// process, and at a launchctl that reports pid for the service once it is
-// bootstrapped.
+// process, and at a launchctl and a systemctl that report pid for the
+// service once it is bootstrapped or enabled.
 func fakeService(t *testing.T, d *Deps, pid int) {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "ak") // short: macOS limits socket paths to 104 bytes
@@ -249,6 +253,26 @@ func fakeService(t *testing.T, d *Deps, pid int) {
 				return nil, os.ErrNotExist
 			}
 			return []byte("state = running\n\tpid = " + strconv.Itoa(pid) + "\n"), nil
+		}
+		return nil, nil
+	}
+	installed, active := false, false
+	d.Systemctl = func(args ...string) ([]byte, error) {
+		switch args[0] {
+		case "enable":
+			installed, active = true, true
+		case "disable":
+			installed, active = false, false
+		case "stop":
+			active = false
+		case "show":
+			switch {
+			case !installed:
+				return []byte("LoadState=not-found\nActiveState=inactive\nMainPID=0\n"), nil
+			case !active:
+				return []byte("LoadState=loaded\nActiveState=inactive\nMainPID=0\n"), nil
+			}
+			return []byte("LoadState=loaded\nActiveState=active\nMainPID=" + strconv.Itoa(pid) + "\n"), nil
 		}
 		return nil, nil
 	}

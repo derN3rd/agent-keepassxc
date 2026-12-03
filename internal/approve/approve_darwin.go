@@ -54,7 +54,6 @@ import "C"
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"runtime/cgo"
 	"unsafe"
@@ -113,17 +112,6 @@ func akpxcLAReply(handle C.uintptr_t, code C.long) {
 	h := cgo.Handle(handle)
 	h.Value().(chan int) <- int(code)
 	h.Delete()
-}
-
-func ctxErr(ctx context.Context) error {
-	switch err := ctx.Err(); {
-	case err == nil:
-		return nil
-	case errors.Is(err, context.DeadlineExceeded):
-		return ErrTimeout
-	default:
-		return ErrDenied
-	}
 }
 
 // LAError codes that mean no prompt can be shown (LAError.h).

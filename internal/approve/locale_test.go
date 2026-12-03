@@ -47,7 +47,7 @@ func TestEveryLocaleShowsWholeRequest(t *testing.T) {
 			continue
 		}
 		msg := Message(read)
-		t.Logf("%s:\n%s\n", lang, onMac(tx, msg)) // go test -v shows each prompt as macOS does
+		t.Logf("%s:\n%s\n", lang, sentence(tx, msg)) // go test -v shows each prompt as macOS does
 		for _, want := range []string{origin, github.Label, aws.Label, "username", "GH_USER", "password", "GH_PASS",
 			"Recovery Code", "AWS_RC", "push release tag", fmt.Sprintf(tx.Minutes, 5), tx.TOTP} {
 			if !strings.Contains(msg, want) {

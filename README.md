@@ -20,7 +20,7 @@ akpxc unenv GH_TOKEN
 | Platform | Status | Approval prompt |
 |---|---|---|
 | macOS 13+ | v0.1.0 | Touch ID, Apple Watch, or login password |
-| Linux | planned | polkit |
+| Linux | next release | polkit: your login password or fingerprint |
 | Windows | planned | Windows Hello |
 
 Requires KeePassXC 2.8.0 or later.
@@ -35,13 +35,25 @@ In KeePassXC → Settings → Browser Integration:
 - Under Advanced, turn on **Allow limited access to all entries in connected databases** if agents should search for entries. Without it, you give the agent the entry path (`/Group/Title`).
 - Under Advanced, keep **Always allow access to entries** off.
 
-### 2. akpxc (macOS)
+### 2. akpxc
+
+With Homebrew (macOS and Linux):
 
 ```sh
 brew tap derN3rd/akpxc https://github.com/derN3rd/agent-keepassxc
 brew install akpxc
 akpxc setup
 ```
+
+On Linux without Homebrew, unpack `akpxc-<version>-linux-<arch>.tar.gz` from the [releases](https://github.com/derN3rd/agent-keepassxc/releases), put `akpxc` on your `PATH`, and run `akpxc setup`.
+
+On Linux, the approval prompt needs a polkit policy that only root can install. `akpxc setup` prints the command; run it once:
+
+```sh
+akpxc setup polkit | sudo tee /usr/share/polkit-1/actions/io.github.agentkeepassxc.approve.u$(id -u).policy >/dev/null
+```
+
+Linux also needs a desktop session with a polkit agent (GNOME, KDE, …) and a keyring with the Secret Service API (GNOME Keyring, KWallet).
 
 `akpxc setup` installs the background service, connects the database that is open in KeePassXC (KeePassXC asks you to name the connection), and checks your settings. To connect another database, open it in KeePassXC and run `akpxc setup` again. `akpxc setup check` diagnoses without changing anything.
 
@@ -80,6 +92,7 @@ Search asks once per agent session and then works for 5 minutes. It shows entry 
 akpxc setup db remove <name>    # for each connection in `akpxc setup db list`
 akpxc setup service uninstall
 brew uninstall akpxc
+sudo rm /usr/share/polkit-1/actions/io.github.agentkeepassxc.approve.u$(id -u).policy   # Linux
 ```
 
 Then remove the connection in KeePassXC: Database → Database Settings → Browser Integration.

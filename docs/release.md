@@ -1,4 +1,4 @@
-# Release checklist (macOS, tier 1)
+# Release checklist (tier 1: macOS, Linux)
 
 Run this by hand before every release.
 
@@ -12,7 +12,7 @@ Run this by hand before every release.
 - Add entries `A` to `F` (6 in total) to the database. Entry `A` has username `testuser` and password `testpass`.
 - Start every item from a clean state: `akpxc unenv --all`.
 
-## Checklist
+## macOS
 
 1. **Fresh setup.** Run `akpxc setup service uninstall`, then `akpxc setup db remove <name>` for each connection, then `akpxc setup`.
    Expect: service installed, KeePassXC asks you to name the connection, `✓ connected`, the check passes, the sandbox hint prints. Exit 0.
@@ -43,9 +43,29 @@ Run this by hand before every release.
 14. **Prompt language.** In System Settings → General → Language & Region, move Deutsch to the top of Preferred Languages, log out and in, and run `akpxc search A`.
     Expect: the whole prompt is German and reads as one sentence: „akpxc“ möchte … erlauben, 5 Minuten lang Titel und URLs von Einträgen in KeePassXC zu durchsuchen. Move your language back afterwards.
 
-Record the result (date, macOS version, KeePassXC version, pass/fail per item) in the PR description.
+## Linux
+
+Run in a GNOME or KDE session on a throwaway user or VM, with the same database and KeePassXC settings as above.
+
+1. **Fresh setup.** Run `akpxc setup service uninstall`, `akpxc setup db remove <name>` for each connection, `sudo rm /usr/share/polkit-1/actions/io.github.agentkeepassxc.approve.u$(id -u).policy`, then `akpxc setup`.
+   Expect: service installed, `✓ connected`, and `✗ polkit policy not installed — run: akpxc setup polkit | sudo tee …`. Run that command, then `akpxc setup check`: every line `✓`.
+2. **Approval prompt text.** Run `akpxc search A`.
+   Expect: polkit's dialog reading "akpxc is trying to allow … to search entry titles and URLs in KeePassXC for 5 minutes." and asking for your password. The password approves.
+3. **Deny.** Run `akpxc env U=<uuid of A>:username --reason test`, then cancel the dialog.
+   Expect: exit 3, nothing listed by `akpxc env`.
+4. **Timeout.** Run `akpxc search A` with a new agent session and leave the dialog open for 60 seconds.
+   Expect: exit 5, and the dialog closes by itself.
+5. **Not set up.** Move the policy file away and run `akpxc search A` from a new session.
+   Expect: exit 4 asking to run `akpxc setup`, no dialog. Move it back.
+6. **Unit.** Run `akpxc setup service status` and `systemctl --user cat agent-keepassxc.service`.
+   Expect: `installed, running (pid N)`; `ExecStart=/usr/bin/env -i "HOME=…" "PATH=…" … daemon`.
+7. **Prompt language.** Run `LANG=de_DE.UTF-8 akpxc setup service install`, then `akpxc search A` from a new session.
+   Expect: „akpxc“ möchte … erlauben, 5 Minuten lang Titel und URLs von Einträgen in KeePassXC zu durchsuchen. Run `akpxc setup service install` again afterwards.
+8. Items 4–11 of the macOS list.
+
+Record the result (date, OS and version, desktop, polkit and KeePassXC versions, pass/fail per item) in the PR description.
 
 ## Publishing
 
-1. Tag and push: `git tag v0.1.0 && git push origin v0.1.0`. The `release` workflow builds the macOS binaries, creates the GitHub release, and commits the updated `Formula/akpxc.rb` to `master`.
+1. Tag and push: `git tag v0.1.0 && git push origin v0.1.0`. The `release` workflow builds the macOS and Linux binaries, creates the GitHub release, and commits the updated `Formula/akpxc.rb` to `master`.
 2. Check: `brew update && brew upgrade akpxc` (or `brew install akpxc` after `brew tap derN3rd/akpxc https://github.com/derN3rd/agent-keepassxc`), then `akpxc version` and `akpxc setup service install`.

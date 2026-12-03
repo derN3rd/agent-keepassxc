@@ -33,6 +33,18 @@ var bootTime = sync.OnceValues(func() (int64, error) {
 	return 0, errors.New("btime missing from /proc/stat")
 })
 
+// Now returns the current time on the clock that process start times use:
+// the cached btime plus CLOCK_BOOTTIME. Comparing a start time with
+// time.Now() would be off by up to a second, btime's precision (design §5.2).
+func Now() time.Time {
+	bt, err := bootTime()
+	var ts unix.Timespec
+	if err != nil || unix.ClockGettime(unix.CLOCK_BOOTTIME, &ts) != nil {
+		return time.Now() // procInfo fails too, so the peer is rejected
+	}
+	return time.Unix(bt, 0).Add(time.Duration(ts.Nano()))
+}
+
 func procInfo(pid int) (Proc, error) {
 	dir := "/proc/" + strconv.Itoa(pid)
 	stat, err := os.ReadFile(dir + "/stat")

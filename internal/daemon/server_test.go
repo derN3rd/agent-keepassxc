@@ -259,6 +259,7 @@ func TestErrorMapping(t *testing.T) {
 		{kpxc.ErrNotAssociated, 4, "akpxc is not connected to this KeePassXC database; ask the user to run 'akpxc setup'"},
 		{kpxc.ErrEntriesDisabled, 4, `searching is disabled in KeePassXC; ask the user to enable "Allow limited access to all entries in connected databases" in KeePassXC → Settings → Browser Integration → Advanced, or use an entry path`},
 		{approve.ErrUnavailable, 3, "no approval prompt can be shown here, so the request was denied; ask the user to run akpxc from their logged-in desktop session"},
+		{fmt.Errorf("%w (x)", approve.ErrSetup), 4, "the approval prompt is not set up on this computer, so the request was denied; ask the user to run 'akpxc setup'"},
 		{fmt.Errorf("%w: TTL must not be negative", ErrUsage), 2, "usage error: TTL must not be negative"},
 		{&MissingFieldError{Ref: "Internet/GitHub", Field: "pin", Available: []string{"username", "password"}}, 1, `entry Internet/GitHub has no field "pin"; available: username, password`},
 		{errors.New("boom"), 1, "boom; run 'akpxc status' to check the setup"},
