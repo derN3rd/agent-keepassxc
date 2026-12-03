@@ -1,23 +1,33 @@
 class Akpxc < Formula
   desc "Let AI agents use KeePassXC secrets without seeing them"
   homepage "https://github.com/derN3rd/agent-keepassxc"
-  version "0.1.0"
+  version "0.2.0"
   license "MIT"
 
-  if Hardware::CPU.arm?
-    url "https://github.com/derN3rd/agent-keepassxc/releases/download/v0.1.0/akpxc-0.1.0-darwin-arm64.tar.gz"
-    sha256 "347267a0969750e7221f37cdd04aa10bd81b70655a86db7b5877acf3959104ff"
-  else
-    url "https://github.com/derN3rd/agent-keepassxc/releases/download/v0.1.0/akpxc-0.1.0-darwin-amd64.tar.gz"
-    sha256 "ab57281fc337ecb57b04efddc23b85a3660aa001777cf9d767c2cded71d0cd8a"
+  on_macos do
+    if Hardware::CPU.arm?
+      url "https://github.com/derN3rd/agent-keepassxc/releases/download/v0.2.0/akpxc-0.2.0-darwin-arm64.tar.gz"
+      sha256 "8a5f45917cbb432d8e8a7b1e9bf425604caed23c985b1b3fd0b5157e8127acff"
+    else
+      url "https://github.com/derN3rd/agent-keepassxc/releases/download/v0.2.0/akpxc-0.2.0-darwin-amd64.tar.gz"
+      sha256 "c097ceebf3b44310f90e0fe44909905fc9cc50e96b2e7b086306b5c2a6697271"
+    end
+  end
+
+  on_linux do
+    if Hardware::CPU.arm?
+      url "https://github.com/derN3rd/agent-keepassxc/releases/download/v0.2.0/akpxc-0.2.0-linux-arm64.tar.gz"
+      sha256 "e311c909af562a8eb8bf5834d2214f92a57884163eb100f827680cf4cfe5cc5d"
+    else
+      url "https://github.com/derN3rd/agent-keepassxc/releases/download/v0.2.0/akpxc-0.2.0-linux-amd64.tar.gz"
+      sha256 "ee9f83affd84cfd626cc8edd842303114e85d490c3abae656a7b2c7533c247ed"
+    end
   end
 
   head do
     url "https://github.com/derN3rd/agent-keepassxc.git", branch: "master"
     depends_on "go" => :build
   end
-
-  depends_on :macos
 
   def install
     if build.head?
@@ -31,6 +41,8 @@ class Akpxc < Formula
     <<~EOS
       Finish setup (KeePassXC 2.8+ running, browser integration on):
         akpxc setup
+      On Linux, setup also prints the sudo command that installs the
+      polkit policy for the approval prompt.
       After `brew upgrade akpxc`, restart the daemon:
         akpxc setup service install
       Before `brew uninstall akpxc`:
