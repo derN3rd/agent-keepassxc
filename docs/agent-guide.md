@@ -59,7 +59,7 @@ akpxc curl -fsS -d '{"user":"{{API_USER}}","password":"{{API_PASS}}","otp":"{{OT
 | Command | What it does |
 |---|---|
 | `akpxc` / `akpxc help` | Prints this guide |
-| `akpxc search <query> [--json]` | Searches entry titles and URL hosts. Prints `uuid  title  host` (tab-separated; JSON keys `uuid`, `title`, `url`). Only the URL's host is shown, and nothing if the URL contains `@`. Needs a 5-minute grant per session (the first search asks the user). If search is off (exit 4), ask the user for the entry path (`/Group/Title`) and use it with `akpxc env`. |
+| `akpxc search <query> [--json]` | Searches entry titles and URL hosts. Prints `uuid  title  host` (tab-separated; JSON keys `uuid`, `title`, `url`). Only the URL's host is shown, and nothing if the URL contains `@`. Needs a 5-minute grant per session (the first search asks the user). If entry listing is off (exit 4), ask the user to turn it on; the error says where. |
 | `akpxc env NAME=REF:FIELD ... [--ttl 5m] [--reason TEXT]` | Requests fields and binds them to names. `REF` = UUID from search, or path `/Group/Title` (at most 60 characters; else use the UUID). `FIELD` = `username`, `password`, `totp`, or a custom field name such as `'Recovery Code'` |
 | `akpxc env` | Lists active names: `NAME  field  expires in 4m12s` (never values) |
 | `akpxc <program> [args...]` | Runs the program with all active secrets as env vars, replaces `{{NAME}}` in arguments, and redacts output |
@@ -77,6 +77,7 @@ akpxc curl -fsS -d '{"user":"{{API_USER}}","password":"{{API_PASS}}","otp":"{{OT
 - **Redaction:** values (including base64, URL, JSON, hex forms, and `user:pass` base64) are replaced with `[REDACTED:NAME]` in stdout and stderr.
 - **Setup:** the user runs `akpxc setup` once (service, KeePassXC connection, sandbox hints, and on Linux the polkit policy). Never run it yourself. If `akpxc` cannot reach the daemon or KeePassXC, ask the user to run it.
 - **No TTY:** commands run under `akpxc` see pipes, not a terminal, so interactive password prompts (`ssh`, `sudo`, `git`) cannot be answered. Use a token in an environment variable or a `--password-stdin` flag instead.
+- **Entry without URL:** `env` refuses an entry that has no URL (exit 1), because KeePassXC 2.8.0 crashes when it hands one out ([keepassxc#13865](https://github.com/keepassxreboot/keepassxc/issues/13865)). Ask the user to add a URL to the entry, then retry.
 - **Missing custom field:** custom fields must be named `KPH: <name>` in KeePassXC. If a field is missing, the error lists available field names. Ask the user to rename the field.
 
 ## Exit codes
@@ -84,10 +85,10 @@ akpxc curl -fsS -d '{"user":"{{API_USER}}","password":"{{API_PASS}}","otp":"{{OT
 | Code | Meaning | What to do |
 |---|---|---|
 | 0 | Success | |
-| 1 | General error, e.g. a missing field (the error lists the entry's available field names) or KeePassXC did not answer in time | Read the error; fix the field name or ask the user to check KeePassXC for an open dialog |
+| 1 | General error, e.g. a missing field (the error lists the entry's available field names), an entry without URL, or KeePassXC did not answer in time | Read the error; fix the field name, ask the user to add a URL to the entry, or to check KeePassXC for an open dialog |
 | 2 | Usage error, or a request too long for the approval prompt | Fix the command; split a long request into several `env` calls with fewer entries or fields, or a shorter `--reason` |
-| 3 | User denied, or no approval prompt can be shown here | Do not retry unchanged; ask the user (to run `akpxc` from their logged-in desktop session if no prompt can be shown) |
-| 4 | KeePassXC not running or locked, `akpxc` not set up, or your sandbox blocks the `akpxc` socket | Ask the user to unlock KeePassXC, to run `akpxc setup`, or to allow the socket path from the error message in your sandbox settings |
+| 3 | User denied, the entry is not in the active KeePassXC database, or no approval prompt can be shown here | Do not retry unchanged; ask the user (to run `akpxc` from their logged-in desktop session if no prompt can be shown) |
+| 4 | KeePassXC not running or locked, entry listing off in KeePassXC, `akpxc` not set up, or your sandbox blocks the `akpxc` socket | Ask the user to unlock KeePassXC, to turn on entry listing, to run `akpxc setup`, or to allow the socket path from the error message in your sandbox settings |
 | 5 | Approval timed out | Tell the user a prompt is waiting, then retry once |
 | 125 | `akpxc` failed before running your command: unknown `{{NAME}}`, program not found, or the `akpxc` daemon unreachable | Read the error |
 | other | Exit code of your command | |
