@@ -1,26 +1,26 @@
 class Akpxc < Formula
   desc "Let AI agents use KeePassXC secrets without seeing them"
   homepage "https://github.com/derN3rd/agent-keepassxc"
-  version "0.3.0"
+  version "0.4.0"
   license "MIT"
 
   on_macos do
     if Hardware::CPU.arm?
-      url "https://github.com/derN3rd/agent-keepassxc/releases/download/v0.3.0/akpxc-0.3.0-darwin-arm64.tar.gz"
-      sha256 "69d6efc2d2a12a3959bdb55b35d3449644121b6245bb9cf082b0fc99d713ee3e"
+      url "https://github.com/derN3rd/agent-keepassxc/releases/download/v0.4.0/akpxc-0.4.0-darwin-arm64.tar.gz"
+      sha256 "0605c31e9d6099aa6acb1b27e5cf7071070fe46cf6e0ef3c73e1819583800ae2"
     else
-      url "https://github.com/derN3rd/agent-keepassxc/releases/download/v0.3.0/akpxc-0.3.0-darwin-amd64.tar.gz"
-      sha256 "bca26e8b538c4863c2552c63db454cb9f1e025fc14ca6771d9847bd2a3102649"
+      url "https://github.com/derN3rd/agent-keepassxc/releases/download/v0.4.0/akpxc-0.4.0-darwin-amd64.tar.gz"
+      sha256 "c68fedd08fda9b3a7e62ed4e95a7ca1ac31260cd7b494c6d1052a7f5eeb49340"
     end
   end
 
   on_linux do
     if Hardware::CPU.arm?
-      url "https://github.com/derN3rd/agent-keepassxc/releases/download/v0.3.0/akpxc-0.3.0-linux-arm64.tar.gz"
-      sha256 "0a16153bddeabd875c932214e3250e6d2f3f178309b883d1d94babba2be516de"
+      url "https://github.com/derN3rd/agent-keepassxc/releases/download/v0.4.0/akpxc-0.4.0-linux-arm64.tar.gz"
+      sha256 "f9fabbda312f01f767faef468bf83481ba35cf3e7e99335798b603c6a0557e4a"
     else
-      url "https://github.com/derN3rd/agent-keepassxc/releases/download/v0.3.0/akpxc-0.3.0-linux-amd64.tar.gz"
-      sha256 "e09f17061b29e89ab737d83c67f4f73994f600c7a1fd6127633e87498eefb1f2"
+      url "https://github.com/derN3rd/agent-keepassxc/releases/download/v0.4.0/akpxc-0.4.0-linux-amd64.tar.gz"
+      sha256 "fbb640a92b46879742fd71c846dd34b91e3841544128e1d356ff8c1efbc038c5"
     end
   end
 
