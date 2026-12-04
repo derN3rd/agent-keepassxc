@@ -20,7 +20,18 @@ var (
 	ErrDeniedOrNotFound = errors.New("kpxc: entry denied or not found")                 // code 15, or count 0 after Deny
 	ErrEntriesDisabled  = errors.New("kpxc: KeePassXC does not allow listing entries")  // code 19
 	ErrNotRunning       = errors.New("kpxc: KeePassXC is not running or not reachable") // dial failure
+	ErrNotInActiveDB    = fmt.Errorf("%w: not in the active database's entry list", ErrDeniedOrNotFound)
 )
+
+// NoURLError says ref may select an entry without a URL. KeePassXC 2.8
+// crashes when get-logins returns such an entry (null dereference in
+// BrowserService::sortPriority, keepassxreboot/keepassxc#13865), so Logins
+// does not ask for it (D39). For a
+// path, Title may belong to an entry in another group: the entry list has
+// no groups.
+type NoURLError struct{ Title string }
+
+func (e *NoURLError) Error() string { return fmt.Sprintf("kpxc: entry %q has no URL", e.Title) }
 
 // Association is a connection to one KeePassXC database. IDKey is the public
 // identification key; KeePassXC checks only that (docs/design.md §4.3).
@@ -176,10 +187,19 @@ func parseMetas(r map[string]any) []EntryMeta {
 }
 
 // Logins returns the one entry that ref (a 32-hex UUID or a group path plus
-// title) selects. KeePassXC may show its access dialog.
+// title) selects. KeePassXC may show its access dialog. It first checks the
+// entry list and fails without get-logins unless every entry ref may select
+// has a URL (D39), so it needs get-database-entries enabled.
 func (c *Conn) Logins(ctx context.Context, ref string, assocs []Association) (Entry, error) {
 	url, err := refURL(ref)
 	if err != nil {
+		return Entry{}, err
+	}
+	metas, err := c.DatabaseEntries(ctx, assocs)
+	if err != nil {
+		return Entry{}, err
+	}
+	if err := CheckURL(ref, metas); err != nil {
 		return Entry{}, err
 	}
 	keys := make([]any, len(assocs))
@@ -193,9 +213,39 @@ func (c *Conn) Logins(ctx context.Context, ref string, assocs []Association) (En
 	return parseEntry(r)
 }
 
+// CheckURL fails unless ref selects an entry in metas and every entry it
+// may select has a URL. A UUID selects one entry. The list has no groups, so
+// a path counts every entry whose title ends it.
+// ponytail: only the active database is listed; with "Search in all opened
+// databases" an entry with the same UUID or path in another open database
+// is not checked.
+func CheckURL(ref string, metas []EntryMeta) error {
+	uuid := isUUID(ref)
+	p := strings.TrimLeft(ref, "/")
+	found := false
+	for _, m := range metas {
+		if uuid && !strings.EqualFold(m.UUID, ref) || !uuid && p != m.Title && !strings.HasSuffix(p, "/"+m.Title) {
+			continue
+		}
+		if m.URL == "" {
+			return &NoURLError{Title: m.Title}
+		}
+		found = true
+	}
+	if !found {
+		return ErrNotInActiveDB
+	}
+	return nil
+}
+
+func isUUID(ref string) bool {
+	_, err := hex.DecodeString(ref)
+	return err == nil && len(ref) == 32
+}
+
 // refURL turns an entry reference into KeePassXC's selector URL.
 func refURL(ref string) (string, error) {
-	if _, err := hex.DecodeString(ref); err == nil && len(ref) == 32 {
+	if isUUID(ref) {
 		return "keepassxc://by-uuid/" + strings.ToLower(ref), nil
 	}
 	// ponytail: not URL-escaped, KeePassXC compares the raw path (spike verified).

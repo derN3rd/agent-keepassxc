@@ -14,7 +14,10 @@ import (
 	"github.com/derN3rd/agent-keepassxc/internal/kpxc/kpxctest"
 )
 
-const githubUUID = "0123456789abcdef0123456789abcdef"
+const (
+	githubUUID = "0123456789abcdef0123456789abcdef"
+	noURLUUID  = "00000000000000000000000000000002"
+)
 
 var testEntries = []kpxctest.Entry{
 	{UUID: githubUUID, Title: "GitHub", URL: "https://github.com", Group: "Internet",
@@ -22,7 +25,9 @@ var testEntries = []kpxctest.Entry{
 		KPH: map[string]string{"Recovery Code": "rc-secret", "password": "shadow-secret"}},
 	{UUID: "fedcba9876543210fedcba9876543210", Title: "Nested: Entry", URL: "https://nested.example",
 		Group: "Internet/Sub Group", Username: "nest", Password: "pw-nested-secret"},
-	{UUID: "00000000000000000000000000000001", Title: "Root Entry", Username: "root", Password: "pw-root-secret"},
+	{UUID: "00000000000000000000000000000001", Title: "Root Entry", URL: "https://root.example",
+		Username: "root", Password: "pw-root-secret"},
+	{UUID: noURLUUID, Title: "No URL", Group: "Internet", Username: "nourl", Password: "pw-nourl-secret"},
 }
 
 var ctx = context.Background()
@@ -68,8 +73,8 @@ func TestDatabaseEntries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(metas) != 3 {
-		t.Fatalf("got %d entries, want 3", len(metas))
+	if len(metas) != len(testEntries) {
+		t.Fatalf("got %d entries, want %d", len(metas), len(testEntries))
 	}
 	for i, e := range testEntries {
 		if want := (EntryMeta{UUID: e.UUID, Title: e.Title, URL: e.URL}); metas[i] != want {
@@ -269,12 +274,50 @@ func TestLoginsDenied(t *testing.T) {
 	s := kpxctest.New(t, testEntries)
 	a := setup(t, s)
 	c := dial(t, s)
-	if _, err := c.Logins(ctx, "Internet/Nope", []Association{a}); !errors.Is(err, ErrDeniedOrNotFound) {
-		t.Fatalf("unknown path: err = %v, want ErrDeniedOrNotFound", err)
+	for _, ref := range []string{"Internet/Nope", "ffffffffffffffffffffffffffffffff"} {
+		if _, err := c.Logins(ctx, ref, []Association{a}); !errors.Is(err, ErrNotInActiveDB) || !errors.Is(err, ErrDeniedOrNotFound) {
+			t.Fatalf("unknown %q: err = %v, want ErrNotInActiveDB wrapping ErrDeniedOrNotFound", ref, err)
+		}
+	}
+	if slices.Contains(s.Requests(), "get-logins") {
+		t.Fatal("get-logins sent for an entry not in the entry list")
 	}
 	s.DenyLogins = true
 	if _, err := c.Logins(ctx, githubUUID, []Association{a}); !errors.Is(err, ErrDeniedOrNotFound) {
 		t.Fatalf("denied: err = %v, want ErrDeniedOrNotFound", err)
+	}
+}
+
+// KeePassXC 2.8 crashes (null dereference in BrowserService::sortPriority)
+// when get-logins returns an entry without a URL, so Logins never asks for
+// one (D39).
+func TestLoginsRefusesEntryWithoutURL(t *testing.T) {
+	s := kpxctest.New(t, testEntries)
+	a := setup(t, s)
+	c := dial(t, s)
+	for _, ref := range []string{noURLUUID, "Internet/No URL", "/Internet/No URL"} {
+		_, err := c.Logins(ctx, ref, []Association{a})
+		var nu *NoURLError
+		if !errors.As(err, &nu) || nu.Title != "No URL" {
+			t.Errorf("Logins(%q) = %v, want NoURLError for \"No URL\"", ref, err)
+		}
+	}
+	if slices.Contains(s.Requests(), "get-logins") {
+		t.Fatal("get-logins sent for an entry without URL")
+	}
+}
+
+// Without the entry list akpxc cannot tell whether the entry has a URL, so
+// it does not ask KeePassXC for it (D39).
+func TestLoginsNeedsEntryList(t *testing.T) {
+	s := kpxctest.New(t, testEntries)
+	a := setup(t, s)
+	s.EntriesDisabled = true
+	if _, err := dial(t, s).Logins(ctx, "Internet/GitHub", []Association{a}); !errors.Is(err, ErrEntriesDisabled) {
+		t.Fatalf("err = %v, want ErrEntriesDisabled", err)
+	}
+	if slices.Contains(s.Requests(), "get-logins") {
+		t.Fatal("get-logins sent without the entry list")
 	}
 }
 
@@ -320,7 +363,7 @@ func TestRetryAfterForgottenAssociation(t *testing.T) {
 	if _, err := c.Logins(ctx, githubUUID, []Association{a}); err != nil {
 		t.Fatalf("Logins after forgotten association: %v", err)
 	}
-	want := []string{"get-logins", "test-associate", "get-logins"}
+	want := []string{"get-database-entries", "test-associate", "get-database-entries", "get-logins"}
 	if got := s.Requests()[before:]; !slices.Equal(got, want) {
 		t.Fatalf("requests = %v, want %v", got, want)
 	}

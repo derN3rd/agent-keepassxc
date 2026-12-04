@@ -257,7 +257,9 @@ func TestErrorMapping(t *testing.T) {
 		{fmt.Errorf("%w: /tmp/x", kpxc.ErrNotRunning), 4, "KeePassXC is not running; ask the user to start it and unlock the database"},
 		{kpxc.ErrLocked, 4, "KeePassXC is locked; ask the user to unlock it (KeePassXC shows its unlock window), then retry"},
 		{kpxc.ErrNotAssociated, 4, "akpxc is not connected to this KeePassXC database; ask the user to run 'akpxc setup'"},
-		{kpxc.ErrEntriesDisabled, 4, `searching is disabled in KeePassXC; ask the user to enable "Allow limited access to all entries in connected databases" in KeePassXC → Settings → Browser Integration → Advanced, or use an entry path`},
+		{kpxc.ErrEntriesDisabled, 4, `entry listing is disabled in KeePassXC, and akpxc needs it to search and to check entries before reading them; ask the user to enable "Allow limited access to all entries in connected databases" in KeePassXC → Settings → Browser Integration → Advanced`},
+		{&kpxc.NoURLError{Title: "No URL"}, 1, `KeePassXC 2.8.0 crashes when it returns an entry without a URL (https://github.com/keepassxreboot/keepassxc/issues/13865), and an entry titled "No URL" has none, so akpxc did not request it; ask the user to add a URL to it in KeePassXC (for example the service's website), then retry`},
+		{kpxc.ErrNotInActiveDB, 3, "the entry is not in the active KeePassXC database; ask the user for the right entry, or to switch KeePassXC to the database that holds it"},
 		{approve.ErrUnavailable, 3, "no approval prompt can be shown here, so the request was denied; ask the user to run akpxc from their logged-in desktop session"},
 		{fmt.Errorf("%w (x)", approve.ErrSetup), 4, "the approval prompt is not set up on this computer, so the request was denied; ask the user to run 'akpxc setup'"},
 		{fmt.Errorf("%w: TTL must not be negative", ErrUsage), 2, "usage error: TTL must not be negative"},
@@ -761,7 +763,7 @@ func TestKeePassSlot(t *testing.T) {
 // drop the healthy shared connection.
 func TestKeePassCancelledKeepsConn(t *testing.T) {
 	skipWindows(t)
-	srv := kpxctest.New(t, []kpxctest.Entry{{UUID: ghUUID, Title: "GitHub", Password: "pw"}})
+	srv := kpxctest.New(t, []kpxctest.Entry{{UUID: ghUUID, Title: "GitHub", URL: "https://github.com", Password: "pw"}})
 	store := config.MemStore()
 	dials := 0
 	kp := newKeePass(store, func(ctx context.Context) (net.Conn, error) {

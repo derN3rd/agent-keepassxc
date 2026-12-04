@@ -258,9 +258,12 @@ func (sv *server) isSelf(pid int) bool {
 // one next step. Errors in this package never carry secret values.
 func errResp(err error) Resp {
 	var mf *MissingFieldError
+	var nu *kpxc.NoURLError
 	switch {
 	case errors.Is(err, ErrUsage):
 		return Resp{Exit: 2, Error: err.Error()}
+	case errors.Is(err, kpxc.ErrNotInActiveDB):
+		return Resp{Exit: 3, Error: "the entry is not in the active KeePassXC database; ask the user for the right entry, or to switch KeePassXC to the database that holds it"}
 	case errors.Is(err, approve.ErrDenied), errors.Is(err, kpxc.ErrDeniedOrNotFound):
 		return Resp{Exit: 3, Error: "the user denied the request or the entry does not exist; do not retry it unchanged, ask the user"}
 	case errors.Is(err, approve.ErrTimeout):
@@ -272,7 +275,9 @@ func errResp(err error) Resp {
 	case errors.Is(err, kpxc.ErrNotAssociated):
 		return Resp{Exit: 4, Error: "akpxc is not connected to this KeePassXC database; ask the user to run 'akpxc setup'"}
 	case errors.Is(err, kpxc.ErrEntriesDisabled):
-		return Resp{Exit: 4, Error: `searching is disabled in KeePassXC; ask the user to enable "Allow limited access to all entries in connected databases" in KeePassXC → Settings → Browser Integration → Advanced, or use an entry path`}
+		return Resp{Exit: 4, Error: `entry listing is disabled in KeePassXC, and akpxc needs it to search and to check entries before reading them; ask the user to enable "Allow limited access to all entries in connected databases" in KeePassXC → Settings → Browser Integration → Advanced`}
+	case errors.As(err, &nu):
+		return Resp{Exit: 1, Error: fmt.Sprintf("KeePassXC 2.8.0 crashes when it returns an entry without a URL (https://github.com/keepassxreboot/keepassxc/issues/13865), and an entry titled %q has none, so akpxc did not request it; ask the user to add a URL to it in KeePassXC (for example the service's website), then retry", nu.Title)}
 	case errors.Is(err, approve.ErrSetup):
 		return Resp{Exit: 4, Error: "the approval prompt is not set up on this computer, so the request was denied; ask the user to run 'akpxc setup'"}
 	case errors.Is(err, approve.ErrUnavailable): // a denial (D12)

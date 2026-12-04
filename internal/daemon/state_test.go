@@ -295,23 +295,14 @@ func TestLabels(t *testing.T) {
 		t.Fatalf("labels = %s", got)
 	}
 
-	// DatabaseEntries failing falls back to the UUID.
-	f = setup(t, config.Defaults())
-	f.kp.metasErr = kpxc.ErrEntriesDisabled
-	if _, err := f.st.Env(context.Background(), sessA, EnvRequest{Bindings: []run.Binding{b("A", ghUUID, "password")}}); err != nil {
-		t.Fatal(err)
-	}
-	if l := f.ap.Got[0].Items[0].Label; l != ghUUID {
-		t.Fatalf("label = %s", l)
-	}
-
-	// Paths only: DatabaseEntries is not needed.
-	f = setup(t, config.Defaults())
-	if _, err := f.st.Env(context.Background(), sessA, EnvRequest{Bindings: []run.Binding{b("A", "Internet/GitHub", "totp")}}); err != nil {
-		t.Fatal(err)
-	}
-	if f.kp.metaCalls != 0 || !f.ap.Got[0].TOTP {
-		t.Fatalf("metaCalls = %d, TOTP = %v", f.kp.metaCalls, f.ap.Got[0].TOTP)
+	// Without the entry list, Logins cannot check the entry (D39): no
+	// prompt, for paths too (D29).
+	for _, ref := range []string{ghUUID, "Internet/GitHub"} {
+		f = setup(t, config.Defaults())
+		f.kp.metasErr = kpxc.ErrEntriesDisabled
+		if _, err := f.st.Env(context.Background(), sessA, EnvRequest{Bindings: []run.Binding{b("A", ref, "password")}}); !errors.Is(err, kpxc.ErrEntriesDisabled) || f.approvals() != 0 || len(f.kp.loginCalls) != 0 {
+			t.Fatalf("%s: err = %v, approvals = %d, Logins calls = %d", ref, err, f.approvals(), len(f.kp.loginCalls))
+		}
 	}
 }
 
@@ -837,6 +828,40 @@ func TestWrongEntryReturned(t *testing.T) {
 // TestNotReadyNoPrompt: a locked, closed or unconnected KeePassXC fails
 // before the approval prompt, so the user never approves a request that
 // cannot be served (D29).
+// An entry without URL crashes KeePassXC 2.8.0 (keepassxc#13865). Env denies
+// it before the prompt when the agent could know that anyway: a UUID ref
+// (from search, which shows the URL host) or a session with a search grant.
+// A path without a grant is denied after approval, in kpxc.Logins (D39).
+func TestEnvDeniesEntryWithoutURL(t *testing.T) {
+	const tokenUUID = "22222222222222222222222222222222"
+	f := setup(t, config.Defaults())
+	f.kp.metas = append(f.kp.metas, kpxc.EntryMeta{UUID: tokenUUID, Title: "Token"})
+	f.kp.entries["Infra/Token"] = map[string]string{"password": "tok"}
+	env := func(ref string) error {
+		_, err := f.st.Env(context.Background(), sessA, EnvRequest{Bindings: []run.Binding{b("T", ref, "password")}})
+		return err
+	}
+	var nu *kpxc.NoURLError
+	if err := env(tokenUUID); !errors.As(err, &nu) || nu.Title != "Token" || f.approvals() != 0 || len(f.kp.loginCalls) != 0 {
+		t.Fatalf("UUID: err = %v, approvals = %d, Logins calls = %d", err, f.approvals(), len(f.kp.loginCalls))
+	}
+	if r := errResp(nu); r.Exit != 1 || !strings.Contains(r.Error, "https://github.com/keepassxreboot/keepassxc/issues/13865") {
+		t.Fatalf("errResp = %d %q", r.Exit, r.Error)
+	}
+	// A path without a search grant still gets the prompt.
+	if err := env("Infra/Token"); err != nil || f.approvals() != 1 {
+		t.Fatalf("path without grant: err = %v, approvals = %d", err, f.approvals())
+	}
+	// With a grant the agent can list titles anyway: no prompt.
+	if _, err := f.st.Search(context.Background(), sessA, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	n := f.approvals()
+	if err := env("Infra/Token"); !errors.As(err, &nu) || f.approvals() != n {
+		t.Fatalf("path with grant: err = %v, approvals %d -> %d", err, n, f.approvals())
+	}
+}
+
 func TestNotReadyNoPrompt(t *testing.T) {
 	for _, kerr := range []error{kpxc.ErrLocked, kpxc.ErrNotRunning, kpxc.ErrNotAssociated} {
 		f := setup(t, config.Defaults())
@@ -861,9 +886,9 @@ func TestNotReadyNoPrompt(t *testing.T) {
 	if _, err := f.st.Search(context.Background(), sessA, "", "git"); !errors.Is(err, kpxc.ErrEntriesDisabled) || f.approvals() != 0 {
 		t.Fatalf("search disabled: err = %v, approvals = %d", err, f.approvals())
 	}
-	// Env still works with labels unavailable (a UUID label instead).
-	if _, err := f.st.Env(context.Background(), sessA, EnvRequest{Bindings: []run.Binding{b("P", ghUUID, "password")}}); err != nil || f.kp.readyCalls != 1 {
-		t.Fatalf("env with search disabled: err = %v, ready calls %d", err, f.kp.readyCalls)
+	// Env needs the entry list too (D39), so it fails before the prompt.
+	if _, err := f.st.Env(context.Background(), sessA, EnvRequest{Bindings: []run.Binding{b("P", "Internet/GitHub", "password")}}); !errors.Is(err, kpxc.ErrEntriesDisabled) || errResp(err).Exit != 4 || f.approvals() != 0 {
+		t.Fatalf("env with search disabled: err = %v, approvals = %d", err, f.approvals())
 	}
 }
 

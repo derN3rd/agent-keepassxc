@@ -185,26 +185,44 @@ func (st *State) Env(ctx context.Context, s session.Session, req EnvRequest) ([]
 		return nil, err
 	}
 	// No prompt for a request KeePassXC cannot serve (D29). A lock during
-	// the prompt still fails in fetch.
+	// the prompt still fails in fetch. Logins needs the entry list (D39).
 	if err := st.kp.Ready(ctx); err != nil {
 		return nil, err
+	}
+	metas, err := st.kp.DatabaseEntries(ctx)
+	if err != nil {
+		return nil, err
+	}
+	labels := make(map[string]string, len(metas)) // lower-case UUID -> prompt label
+	for _, m := range metas {
+		labels[strings.ToLower(m.UUID)] = approve.EntryLabel(m.Title, m.URL)
 	}
 
 	// Group bindings by ref, in first-seen order.
 	var refs []string
 	byRef := map[string][]run.Binding{}
-	anyUUID, totp := false, false
+	totp := false
 	for _, b := range req.Bindings {
 		if _, seen := byRef[b.Ref]; !seen {
 			refs = append(refs, b.Ref)
-			anyUUID = anyUUID || uuidRe.MatchString(b.Ref)
 		}
 		byRef[b.Ref] = append(byRef[b.Ref], b)
 		totp = totp || b.Field == "totp"
 	}
 
+	// Deny an entry without URL before the prompt where the agent could
+	// know it anyway: a UUID comes from search, which shows the URL host,
+	// and a search grant lists every title. Other paths are checked after
+	// approval, in kpxc.Logins (D39).
+	grant := st.hasGrant(s)
+	for _, ref := range refs {
+		var nu *kpxc.NoURLError
+		if err := kpxc.CheckURL(ref, metas); (uuidRe.MatchString(ref) || grant) && errors.As(err, &nu) {
+			return nil, err
+		}
+	}
+
 	r := approve.Request{Kind: approve.KindRead, Origin: s.Origin(req.Cwd), TTL: ttl, TOTP: totp, Reason: req.Reason, Lang: st.lang}
-	labels := st.labels(ctx, anyUUID)
 	for _, ref := range refs {
 		it := approve.Item{Label: ref}
 		if l, ok := labels[strings.ToLower(ref)]; ok && uuidRe.MatchString(ref) {
@@ -298,23 +316,6 @@ func (st *State) validate(req EnvRequest) (time.Duration, error) {
 	default:
 		return ttl, nil
 	}
-}
-
-// labels maps lower-case UUIDs to prompt labels. Any failure yields no
-// labels, so the prompt shows the UUID.
-func (st *State) labels(ctx context.Context, needed bool) map[string]string {
-	if !needed {
-		return nil
-	}
-	metas, err := st.kp.DatabaseEntries(ctx)
-	if err != nil {
-		return nil
-	}
-	out := make(map[string]string, len(metas))
-	for _, m := range metas {
-		out[strings.ToLower(m.UUID)] = approve.EntryLabel(m.Title, m.URL)
-	}
-	return out
 }
 
 // fetch calls Logins once per ref and returns a copy of each requested

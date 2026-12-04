@@ -32,8 +32,10 @@ Requires KeePassXC 2.8.0 or later.
 In KeePassXC → Settings → Browser Integration:
 
 - Turn on **Enable browser integration**.
-- Under Advanced, turn on **Allow limited access to all entries in connected databases** if agents should search for entries. Without it, you give the agent the entry path (`/Group/Title`).
+- Under Advanced, turn on **Allow limited access to all entries in connected databases**. akpxc needs it to search and to check each entry before reading it.
 - Under Advanced, keep **Always allow access to entries** off.
+
+Give every entry an agent should read a URL (for example the service's website). KeePassXC 2.8 crashes when it hands out an entry without one, so akpxc refuses such entries.
 
 ### 2. akpxc
 
